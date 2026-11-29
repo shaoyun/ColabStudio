@@ -1,0 +1,79 @@
+# 内置托管服务目录
+
+Colab Studio 当前内置 **6 类托管服务**，覆盖从多模态交互、本地大语言模型推理到语音转写与视频画质增强的常见 Colab GPU 工作负载。
+
+---
+
+## 服务总览
+
+| 服务 ID | 名称 | 核心用途 | 是否依赖 Drive | 默认 GPU | 可用 GPU 范围 |
+| --- | --- | --- | --- | --- | --- |
+| `toybox` | **H3 Toybox** | MiniMax H3 角色交互与 ComfyUI 创作工作流 | 是（`drive.file`） | `L4` | `L4` / `A100` / `H100` / `G4` |
+| `glm53` | **GLM-5.3-Flash** | Project Maya（`sm_120`）高吞吐 EXL3 + DFlash2 推理 | 否 | `G4` | `G4` |
+| `qwen38` | **Qwen3.8-27B** | 多模态视觉/文本推理（GGUF + DFlash2 / BF16） | 否 | `L4`（随变体） | `L4` / `A100` / `H100` / `G4` |
+| `inkling2` | **Inkling-2-Mini** | 轻量长上下文文本/推理（Strata / GGUF） | 否 | `A100`（随变体） | `L4` / `A100` / `H100` / `G4` |
+| `whisper` | **Faster-Whisper** | 音视频高精度语音转写服务与 Web UI | 否 | `T4` | `T4` / `L4` / `A100` / `H100` / `G4` |
+| `upscaler` | **视频超分修复** | Real-ESRGAN `SRVGGNetCompact` 实时流式超分 | 否 | `L4` | `T4` / `L4` / `A100` / `H100` / `G4` |
+
+---
+
+## 各服务规格与接口详情
+
+### 1. H3 Toybox (`toybox`)
+
+- **功能**：部署 MiniMax H3 应用后端与 ComfyUI 节点环境，提供公网穿透地址与多路实时日志。
+- **权重管理**：首次部署需下载约 60 GB 模型权重；启用 Drive 授权后自动执行分片备份（8 MiB 分片上传，单文件上限 50 GiB），后续重建实例时优先从 Drive 秒级恢复。
+- **日志通道**：`deployment`、`toybox`、`comfyui`、`tunnel`。
+
+### 2. GLM-5.3-Flash (`glm53`)
+
+- **推理后端**：Project Maya（面向 Blackwell `sm_120` 架构），仅支持 **G4（96 GB VRAM）** 运行时。
+- **量化变体**：`2.51` bpw EXL3 + DFlash2（默认，约 102 tok/s）、`3.05`、`4.05`。
+- **上下文档位**：`131072`（默认）、`262144`。
+- **对外接口**：同时兼容 OpenAI API（`/v1/chat/completions`、`/v1/models`）与 Anthropic Messages API（`/v1/messages`）。
+
+### 3. Qwen3.8-27B (`qwen38`)
+
+- **量化变体**：
+  - `gguf`：基于 `llama-server` 的 `UD-Q4_K_M` + `mmproj` 视觉投影 + DFlash2 投机解码，适配 `L4` / `A100` / `H100` / `G4`。
+  - `bf16`：全精度变体，适配 `H100` / `G4`。
+- **上下文档位**：`32768`、`65536`、`131072`（默认）、`262144`。
+- **对外接口**：OpenAI 与 Anthropic 双协议兼容。
+
+### 4. Inkling-2-Mini (`inkling2`)
+
+- **量化变体**：
+  - `sq20`（默认）：Strata SQv2-20 + DFlash2，适配 `A100` / `H100` / `G4`（默认 `A100`）。
+  - `sq15`：Strata SQ-15，适配 `L4` / `A100` / `H100` / `G4`。
+  - `gguf`：Unsloth `UD-Q4_K_XL` + DSpark，适配 `L4` / `A100` / `H100` / `G4`。
+- **上下文档位**：`32768`、`65536`（默认）、`131072`、`262144`。
+- **对外接口**：OpenAI 与 Anthropic 双协议兼容，网关层会自动清理浏览器透传的 `Origin` / `Referer` 等请求头，保证隧道环境下 Strata 正常响应。
+
+### 5. Faster-Whisper (`whisper`)
+
+- **模型变体**：`large-v3-turbo`（默认）、`large-v3`、`medium`。
+- **接口与功能**：
+  - 内置可视化 Web UI。
+  - 兼容 OpenAI Audio API：`POST /v1/audio/transcriptions`、`GET /v1/models`。
+  - 支持输出格式：`json`、`verbose_json`、`srt`、`vtt`、`text`。
+
+### 6. 视频超分修复 (`upscaler`)
+
+- **超分模型**：Real-ESRGAN `SRVGGNetCompact`（支持 `x4v3` 默认模型与 `anime` 动漫模型）。
+- **流式管线**：解码 -> 超分推理 -> 视频重编码全程流式处理，不在云端磁盘落盘海量中间帧图片：
+  - 在 `T4` / `L4` / `G4` 且分辨率 `<= 4096px` 时优先使用 `h264_nvenc` 硬件编码，在 `A100` / `H100` 上自动回退 `libx264`，音频流采用 `aac` 重封。
+- **接口与功能**：
+  - 内置任务提交与预览 Web UI。
+  - 任务 API：`POST /v1/upscale/jobs`、`GET /v1/upscale/jobs/{id}`、`GET /v1/upscale/jobs/{id}/download`（支持 HTTP `Range` 206 断点下载与视频拖动播放）。
+
+---
+
+## GPU 参考算力消耗速率
+
+| GPU 型号 | 参考消耗速率 | 说明 |
+| --- | --- | --- |
+| `T4` | `~1.24 CU/h` | 轻量语音转写、基础推理或小分辨率视频任务 |
+| `L4` | `~2.33 CU/h` | 日常主力卡，兼顾性价比与稳定性 |
+| `A100` | `~8.16 CU/h` | 高带宽大显存卡，适合中型模型与高并发 |
+| `G4` | `~10 CU/h` | 96 GB 显存（Blackwell），GLM-5.3-Flash 专用及大上下文推荐 |
+| `H100` | `Ultra 专属` | 需账号具备对应高阶订阅配额方可使用 |
