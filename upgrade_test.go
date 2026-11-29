@@ -23,6 +23,7 @@ func TestLegacyRemoteVersionAllowsProgressInspectAndSafeStop(t *testing.T) {
 	stateOwner := "owned"
 	stateBinding := binding
 	stateVersion := oldVersion
+	stateStage := "online"
 	var activeBackup *remoteBackup
 	released := false
 	drainSent := false
@@ -43,7 +44,7 @@ func TestLegacyRemoteVersionAllowsProgressInspectAndSafeStop(t *testing.T) {
 				Owner:     stateOwner,
 				Binding:   stateBinding,
 				Version:   stateVersion,
-				Stage:     "online",
+				Stage:     stateStage,
 				Health:    true,
 				URL:       "https://legacy-demo.trycloudflare.com",
 				Heartbeat: float64(time.Now().Unix()),
@@ -75,6 +76,7 @@ func TestLegacyRemoteVersionAllowsProgressInspectAndSafeStop(t *testing.T) {
 			switch cmd.Action {
 			case "drain":
 				drainSent = true
+				stateStage = "draining"
 			case "backup":
 				backupCmdSent = true
 				activeBackup = &remoteBackup{
@@ -166,11 +168,17 @@ func TestLegacyRemoteVersionAllowsProgressInspectAndSafeStop(t *testing.T) {
 	if err = m.finishStop(&r); err != nil {
 		t.Fatalf("finishStop phase 1 failed: %v", err)
 	}
-	if !drainSent || !backupCmdSent || r.BackupNonce == "" {
-		t.Fatalf("expected drain and backup commands: drain=%v backup=%v nonce=%q", drainSent, backupCmdSent, r.BackupNonce)
+	if !drainSent || backupCmdSent || r.BackupNonce != "" || r.State != "draining" {
+		t.Fatalf("expected drain phase first: drain=%v backup=%v nonce=%q state=%q", drainSent, backupCmdSent, r.BackupNonce, r.State)
 	}
 	if err = m.finishStop(&r); err != nil {
 		t.Fatalf("finishStop phase 2 failed: %v", err)
+	}
+	if !backupCmdSent || r.BackupNonce == "" {
+		t.Fatalf("expected backup command on phase 2: backup=%v nonce=%q", backupCmdSent, r.BackupNonce)
+	}
+	if err = m.finishStop(&r); err != nil {
+		t.Fatalf("finishStop phase 3 failed: %v", err)
 	}
 	if !released || r.Runtime != "" || r.RemoteRoot != "" || r.RemoteVersion != "" || r.State != "stopped" || r.Archive != "archive-legacy" {
 		t.Fatalf("legacy finishStop did not cleanly save and release: released=%v record=%+v", released, r)

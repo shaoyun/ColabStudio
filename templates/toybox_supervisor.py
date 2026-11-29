@@ -181,9 +181,63 @@ def update(**kw):
         STATE.update(kw)
 
 def atomic(path, value):
-    tmp = path.with_suffix('.tmp')
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
     tmp.write_text(json.dumps(value), encoding='utf-8')
     tmp.replace(path)
+
+def _kill_proc_or_group(pid, sig):
+    import signal
+    try:
+        if os.getpgid(pid) == pid and pid != os.getpgid(0):
+            os.killpg(pid, sig)
+            return
+    except OSError:
+        pass
+    os.kill(pid, sig)
+
+def download_file_atomic(url, dst, expected_sha256=None, timeout=120, executable=False):
+    dst = pathlib.Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f'.{dst.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+    h = hashlib.sha256()
+    req = urllib.request.Request(url, headers={'User-Agent': 'ColabStudio/1.0'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, tmp.open('wb') as fd:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                fd.write(chunk)
+                h.update(chunk)
+        if expected_sha256 and h.hexdigest() != expected_sha256:
+            raise RuntimeError(f'Checksum mismatch: {dst.name}')
+        if executable:
+            tmp.chmod(0o700)
+        tmp.replace(dst)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+_RESTART_BACKOFF = {}
+
+def _reset_restart_backoff(name):
+    _RESTART_BACKOFF[name] = {'count': 0, 'next_at': 0.0, 'started_at': time.monotonic()}
+
+def _should_restart_dead(name, proc):
+    if not proc or proc.poll() is None:
+        return False
+    now = time.monotonic()
+    info = _RESTART_BACKOFF.setdefault(name, {'count': 0, 'next_at': 0.0, 'started_at': now})
+    if info.get('started_at') and now - info['started_at'] > 60:
+        info['count'] = 0
+    if now < info.get('next_at', 0.0):
+        return False
+    delays = (5, 10, 20, 40, 60)
+    delay = delays[min(info['count'], len(delays) - 1)]
+    info['count'] += 1
+    info['next_at'] = now + delay
+    info['started_at'] = now
+    return True
 
 def process_signature(pid):
     try:
@@ -203,23 +257,25 @@ class AdoptedProcess:
     def terminate(self):
         if self.poll() is None:
             import signal
-            os.kill(self.pid, signal.SIGTERM)
+            _kill_proc_or_group(self.pid, signal.SIGTERM)
 
 def persist_processes():
-    records = {}
-    for name, proc in list(PROCS.items()):
-        signature = process_signature(proc.pid)
-        if signature:
-            records[name] = {'pid': proc.pid, 'signature': signature}
-    atomic(ROOT / 'processes.json', records)
+    with MUTEX:
+        records = {}
+        for name, proc in list(PROCS.items()):
+            signature = process_signature(proc.pid)
+            if signature:
+                records[name] = {'pid': proc.pid, 'signature': signature}
+        atomic(ROOT / 'processes.json', records)
 
 def adopt_processes():
     path = ROOT / 'processes.json'
     if not path.exists():
         return
-    for name, entry in json.loads(path.read_text()).items():
-        if name in {'installer','comfyui','toybox','tunnel'} and process_signature(entry['pid']) == entry['signature']:
-            PROCS[name] = AdoptedProcess(entry['pid'], entry['signature'])
+    with MUTEX:
+        for name, entry in json.loads(path.read_text()).items():
+            if name in {'installer','comfyui','toybox','tunnel'} and process_signature(entry['pid']) == entry['signature']:
+                PROCS[name] = AdoptedProcess(entry['pid'], entry['signature'])
 
 def fetch(url):
     with urllib.request.urlopen(url, timeout=8) as r:
@@ -229,10 +285,12 @@ def run(args, cwd=None):
     if CANCEL.is_set():
         raise RuntimeError('Deployment cancelled for shutdown')
     p = subprocess.Popen(args, cwd=cwd)
-    PROCS['installer'] = p
+    with MUTEX:
+        PROCS['installer'] = p
     persist_processes()
     result = p.wait()
-    PROCS.pop('installer', None)
+    with MUTEX:
+        PROCS.pop('installer', None)
     persist_processes()
     if result:
         raise RuntimeError('Installation command failed (exit %d)' % result)
@@ -258,29 +316,44 @@ def repo_matches(dest, commit):
         return False
 
 def stop_proc(name):
-    proc = PROCS.pop(name, None)
+    with MUTEX:
+        proc = PROCS.pop(name, None)
     if not proc or proc.poll() is not None:
         persist_processes()
         return
-    proc.terminate()
+    import signal
+    try:
+        if isinstance(proc, subprocess.Popen):
+            _kill_proc_or_group(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        pass
     for _ in range(20):
         if proc.poll() is not None:
             persist_processes()
             return
         time.sleep(0.5)
     try:
-        import signal
         if proc.poll() is None:
-            os.kill(proc.pid, signal.SIGKILL)
+            _kill_proc_or_group(proc.pid, signal.SIGKILL)
+        if isinstance(proc, subprocess.Popen):
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
     except OSError:
         pass
     persist_processes()
 
 def spawn(name, args, cwd=None, env=None):
-    old = PROCS.get(name)
-    if old and old.poll() is None:
-        return
-    PROCS[name] = subprocess.Popen(args, cwd=cwd, env=env, stdout=open(ROOT / (name + '.log'), 'a'), stderr=subprocess.STDOUT, start_new_session=True)
+    with MUTEX:
+        old = PROCS.get(name)
+        if old and old.poll() is None:
+            return
+        with open(ROOT / (name + '.log'), 'a') as log_fp:
+            PROCS[name] = subprocess.Popen(args, cwd=cwd, env=env, stdout=log_fp, stderr=subprocess.STDOUT, start_new_session=True)
+        _reset_restart_backoff(name)
     persist_processes()
 
 def wait_http(url):
@@ -371,6 +444,11 @@ def check_tunnel_url():
             update(url=tcfg['url'])
         else:
             update(url='')
+        return
+    proc = PROCS.get('tunnel')
+    alive = bool(proc and proc.poll() is None)
+    if not alive:
+        update(url='')
         return
     if tail:
         urls = re.findall(r'https://[a-z0-9-]+\.trycloudflare\.com', tail)
@@ -463,10 +541,10 @@ def deploy():
             PROGRESS.value.update(json.loads((ROOT/'progress.json').read_text()))
             PROGRESS.set(phase='tunnel_setup')
             cf = ROOT / 'cloudflared'
-            urllib.request.urlretrieve(LOCK['cloudflared']['url'], cf)
-            if not LOCK['cloudflared'].get('sha256') or digest(cf) != LOCK['cloudflared']['sha256']:
-                raise RuntimeError('cloudflared checksum mismatch')
-            cf.chmod(0o700)
+            expected_cf = LOCK['cloudflared'].get('sha256')
+            if not expected_cf:
+                raise RuntimeError('cloudflared checksum missing')
+            download_file_atomic(LOCK['cloudflared']['url'], cf, expected_sha256=expected_cf, executable=True)
             atomic(installed_file, {'version': LOCK['toybox']})
         else:
             for repo, dest in [
@@ -490,12 +568,12 @@ def deploy():
                     clone(repo, dest)
                     toybox_changed = True
             cf = ROOT / 'cloudflared'
-            if not cf.exists() or not LOCK['cloudflared'].get('sha256') or digest(cf) != LOCK['cloudflared']['sha256']:
+            expected_cf = LOCK['cloudflared'].get('sha256')
+            if not cf.exists() or not expected_cf or digest(cf) != expected_cf:
                 PROGRESS.set(phase='tunnel_setup')
-                urllib.request.urlretrieve(LOCK['cloudflared']['url'], cf)
-                if not LOCK['cloudflared'].get('sha256') or digest(cf) != LOCK['cloudflared']['sha256']:
-                    raise RuntimeError('cloudflared checksum mismatch')
-                cf.chmod(0o700)
+                if not expected_cf:
+                    raise RuntimeError('cloudflared checksum missing')
+                download_file_atomic(LOCK['cloudflared']['url'], cf, expected_sha256=expected_cf, executable=True)
                 tunnel_changed = True
             if installed_version != LOCK['toybox']:
                 toybox_changed = True
@@ -625,11 +703,15 @@ def clean_config(v):
 
 def snapshot(nonce):
     (ROOT / 'frozen').touch()
-    with open(ROOT / 'admission.lock', 'a') as admission:
-        fcntl.flock(admission, fcntl.LOCK_EX)
-        if STATE['stage'] != 'failed' and is_busy():
-            raise RuntimeError('Queue changed during shutdown; keep waiting')
-        return snapshot_locked(nonce)
+    try:
+        with open(ROOT / 'admission.lock', 'a') as admission:
+            fcntl.flock(admission, fcntl.LOCK_EX)
+            if STATE['stage'] != 'failed' and is_busy():
+                raise RuntimeError('Queue changed during shutdown; keep waiting')
+            return snapshot_locked(nonce)
+    except Exception:
+        (ROOT / 'frozen').unlink(missing_ok=True)
+        raise
 
 def snapshot_locked(nonce):
     path = ROOT / ('backup-' + nonce + '.tar.gz')
@@ -681,6 +763,8 @@ if __name__ == '__main__':
                         p = PROCS.get('installer')
                         if p and p.poll() is None:
                             p.terminate()
+                elif cmd.get('action') == 'backup':
+                    DRAIN.touch()
                 elif cmd.get('action') == 'resume':
                     if CANCEL.is_set():
                         raise RuntimeError('Cancelled deployment cannot resume automatically')
@@ -705,8 +789,12 @@ if __name__ == '__main__':
                 if stop_requested:
                     sys.exit(0)
                 if STATE['stage'] == 'failed':
-                    # Failed partial installs can contain outputs after restore. Never assume idle.
-                    busy = any(p.poll() is None for k,p in PROCS.items() if k in {'comfyui','toybox'})
+                    # Failed partial installs can contain outputs after restore; drain stops running procs.
+                    if DRAIN.exists():
+                        for k in ('comfyui', 'toybox'):
+                            stop_proc(k)
+                    with MUTEX:
+                        busy = any(p.poll() is None for k, p in PROCS.items() if k in {'comfyui', 'toybox'})
                     update(busy=busy)
                 else:
                     try:
@@ -724,11 +812,11 @@ if __name__ == '__main__':
                 elif not DRAIN.exists() and STATE['stage'] not in {'failed'}:
                     # Only restart owned processes when a healthy, installed deployment exists.
                     if not CANCEL.is_set():
-                        if PROCS.get('comfyui') and PROCS['comfyui'].poll() is not None:
+                        if _should_restart_dead('comfyui', PROCS.get('comfyui')):
                             spawn('comfyui', [sys.executable, 'main.py', '--listen', '127.0.0.1', '--port', '8188', '--output-directory', str(DATA/'output')], cwd=COMFY, env=comfy_env())
-                        if PROCS.get('toybox') and PROCS['toybox'].poll() is not None:
+                        if _should_restart_dead('toybox', PROCS.get('toybox')):
                             spawn('toybox', [sys.executable, str(ROOT / 'web_runner.py')], cwd=APP, env=dict(os.environ,H3TOYBOX_PORT='8190',H3TOYBOX_DATA=str(DATA),H3TOYBOX_SECRETS=str(ROOT/'secrets.json')))
-                        if PROCS.get('tunnel') and PROCS['tunnel'].poll() is not None:
+                        if _should_restart_dead('tunnel', PROCS.get('tunnel')):
                             start_tunnel(force_restart=False)
             check_tunnel_url()
         except Exception as exc:

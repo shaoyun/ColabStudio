@@ -129,10 +129,11 @@ func rpcArg2Err[A, B any](fn func(*Studio, A, B) error) rpcHandler {
 
 var studioRPCMethods = map[string]rpcHandler{
 	// Account & general status
-	"Backend":       rpcNoArgVal((*Studio).Backend),
-	"DriveStatus":   rpcNoArgVal((*Studio).DriveStatus),
-	"ServiceStatus": rpcNoArgVal((*Studio).ServiceStatus),
-	"Status":        rpcNoArgVal((*Studio).Status),
+	"Backend":        rpcNoArgVal((*Studio).Backend),
+	"DriveStatus":    rpcNoArgVal((*Studio).DriveStatus),
+	"ServiceCatalog": rpcNoArgVal((*Studio).ServiceCatalog),
+	"ServiceStatus":  rpcNoArgVal((*Studio).ServiceStatus),
+	"Status":         rpcNoArgVal((*Studio).Status),
 
 	// 0-arg returning (value, error)
 	"ClearTunnelConfig":             rpcNoArg((*Studio).ClearTunnelConfig),
@@ -159,6 +160,7 @@ var studioRPCMethods = map[string]rpcHandler{
 	"CopyToyboxAPIToken":    rpcNoArgErr((*Studio).CopyToyboxAPIToken),
 	"CopyToyboxPassword":    rpcNoArgErr((*Studio).CopyToyboxPassword),
 	"CopyToyboxURL":         rpcNoArgErr((*Studio).CopyToyboxURL),
+	"CancelWake":            rpcNoArgErr((*Studio).CancelWake),
 	"Disconnect":            rpcNoArgErr((*Studio).Disconnect),
 	"ImportDriveClient":     rpcNoArgErr((*Studio).ImportDriveClient),
 	"ImportEasyColabConfig": rpcNoArgErr((*Studio).ImportEasyColabConfig),
@@ -185,6 +187,7 @@ var studioRPCMethods = map[string]rpcHandler{
 	"ApplyToyboxAccess":            rpcArg1Err((*Studio).ApplyToyboxAccess),
 	"ApplyToyboxLocalization":      rpcArg1Err((*Studio).ApplyToyboxLocalization),
 	"CancelDriveLogin":             rpcArg1Err((*Studio).CancelDriveLogin),
+	"CopyText":                     rpcArg1Err((*Studio).CopyText),
 	"Open":                         rpcArg1Err((*Studio).Open),
 	"RetryToybox":                  rpcArg1Err((*Studio).RetryToybox),
 	"RotateToyboxAPIToken":         rpcArg1Err((*Studio).RotateToyboxAPIToken),
@@ -201,9 +204,12 @@ var studioRPCMethods = map[string]rpcHandler{
 	"Logs":             rpcArg2((*Studio).Logs),
 	"SaveTunnelConfig": rpcArg2((*Studio).SaveTunnelConfig),
 	"Release":          rpcArg2Err((*Studio).Release),
-	"SaveConfig":       rpcArg2Err((*Studio).SaveConfig),
-	"SaveMachineType":  rpcArg2Err((*Studio).SaveMachineType),
-	"SaveServiceRule":  rpcArg2Err((*Studio).SaveServiceRule),
+	"SaveConfig":           rpcArg2Err((*Studio).SaveConfig),
+	"SaveMachineType":      rpcArg2Err((*Studio).SaveMachineType),
+	"SaveServiceConfig":    rpcArg1Err((*Studio).SaveServiceConfig),
+	"SaveAllocationPolicy": rpcArg1Err((*Studio).SaveAllocationPolicy),
+	"SaveServiceGuard":     rpcArg1Err((*Studio).SaveServiceGuard),
+	"SaveServiceRule":      rpcArg2Err((*Studio).SaveServiceRule),
 	"SubmitDriveCode":  rpcArg2Err((*Studio).SubmitDriveCode),
 }
 

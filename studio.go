@@ -272,9 +272,29 @@ func (s *Studio) Login() error {
 		return errors.New("授权超时，请重试")
 	}
 }
+var tokenRefreshMu sync.Mutex
+
+func (s *Studio) isCompatible() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.compatible
+}
+
+func (s *Studio) setCompatible(v bool) {
+	s.mu.Lock()
+	s.compatible = v
+	s.mu.Unlock()
+}
+
 func access() (string, error) {
 	b, e := store.Get("access-token")
 	var t Token
+	if e == nil && json.Unmarshal(b, &t) == nil && time.Now().Before(t.Until.Add(-time.Minute)) {
+		return t.Access, nil
+	}
+	tokenRefreshMu.Lock()
+	defer tokenRefreshMu.Unlock()
+	b, e = store.Get("access-token")
 	if e == nil && json.Unmarshal(b, &t) == nil && time.Now().Before(t.Until.Add(-time.Minute)) {
 		return t.Access, nil
 	}
@@ -348,10 +368,9 @@ func (s *Studio) call(method, path string, body, out any) error {
 	return request(context.Background(), httpClient, apiBase, t, method, path, body, out)
 }
 func (s *Studio) Runtimes() ([]Runtime, error) {
-	s.mu.Lock()
 	var rows []Runtime
 	var e error
-	if s.compatible {
+	if s.isCompatible() {
 		rows, e = s.compatibleList()
 	} else {
 		var token string
@@ -359,11 +378,10 @@ func (s *Studio) Runtimes() ([]Runtime, error) {
 			var compatible bool
 			rows, compatible, e = fetchRuntimes(httpClient, apiBase, tunnelBase, token)
 			if e == nil {
-				s.compatible = compatible
+				s.setCompatible(compatible)
 			}
 		}
 	}
-	s.mu.Unlock()
 	if e == nil && len(rows) == 0 {
 		s.reconcileEmptyRuntimes()
 	}
@@ -390,9 +408,7 @@ func (s *Studio) reconcileEmptyRuntimes() {
 	_ = m.put(r)
 }
 func (s *Studio) Specs() ([]Eligible, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.compatible {
+	if s.isCompatible() {
 		return nil, errors.New("当前使用 EasyColab 兼容接口，可查看、打开和释放已有实例；此接口不提供 runtimeSpecs 资格查询。申请新实例请先使用 Colab 网页，或配置已启用 Colab API 的自建客户端")
 	}
 	var r struct {
@@ -409,21 +425,15 @@ var runtimeName = regexp.MustCompile(`^runtimes/[a-zA-Z0-9_-]+$`)
 
 func (s *Studio) Release(name string, confirmed bool) error {
 	if confirmed && strings.HasPrefix(name, "compat/") {
-		s.mu.Lock()
-		defer s.mu.Unlock()
 		return s.compatibleRelease(name)
 	}
 	if !confirmed || !runtimeName.MatchString(name) {
 		return errors.New("请确认要释放的实例")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.call("DELETE", name, nil, nil)
 }
 func (s *Studio) Create(spec Spec) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.compatible {
+	if s.isCompatible() {
 		return "", errors.New("兼容接口不提供配置资格查询，请在 Colab 网页申请新实例")
 	}
 	var list struct {
@@ -464,15 +474,11 @@ func (s *Studio) Create(spec Spec) (string, error) {
 }
 func (s *Studio) runtimeOpenURL(name string) (string, error) {
 	if strings.HasPrefix(name, "compat/") {
-		s.mu.Lock()
-		defer s.mu.Unlock()
 		return s.compatibleURL(name)
 	}
 	if !runtimeName.MatchString(name) {
 		return "", errors.New("无效实例")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var r Runtime
 	if e := s.call("GET", name, nil, &r); e != nil {
 		return "", e
@@ -506,8 +512,6 @@ func (s *Studio) Operation(name string) (map[string]any, error) {
 	if !regexp.MustCompile(`^operations/[a-zA-Z0-9_/-]+$`).MatchString(name) || strings.Contains(name, "..") {
 		return nil, errors.New("无效 Operation 名称")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	t, e := access()
 	if e != nil {
 		return nil, e

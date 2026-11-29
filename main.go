@@ -15,9 +15,24 @@ func main() {
 	if shouldRunWebServer(os.Args[1:]) {
 		os.Exit(runWebServerCLI(os.Args[1:]))
 	}
+	if os.Getenv("COLABSTUDIO_SMOKE_VAULT") != "1" {
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
+	}
 	mygo.Bind(activeStudio)
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Colab Studio", Width: 1120, Height: 780, TitleBarStyle: mygo.TitleBarHiddenInset})
+		mygo.App.OnSecondInstance(func(_ []string, _ string) {
+			w.Show()
+			mygo.App.Focus()
+		})
+		mygo.App.OnActivate(func(hasVisibleWindows bool) {
+			if !hasVisibleWindows {
+				w.Show()
+				mygo.App.Focus()
+			}
+		})
 		setupTray(w)
 		svc := activeStudio.services()
 		svc.enablePowerHooks()

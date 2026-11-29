@@ -57,8 +57,6 @@ type runtimeProxy struct {
 }
 
 func (s *Studio) Usage() (Usage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var u Usage
 	t, e := access()
 	if e != nil {
@@ -156,8 +154,6 @@ func proxyRequest(client *http.Client, p runtimeProxy, method, path string, body
 	return nil
 }
 func (s *Studio) Resources(name string) (Resources, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var r Resources
 	p, e := s.proxy(name)
 	if e != nil {
@@ -197,8 +193,6 @@ var kernelID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 // namespace, or creates a temporary kernel only when no kernels exist. It never
 // deletes a pre-existing kernel or creates a new runtime.
 func (s *Studio) CPU(name string) (info CPUInfo, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	p, e := s.proxy(name)
 	if e != nil {
 		return info, e

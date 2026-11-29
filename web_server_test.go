@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,11 @@ func setupIsolatedTestEnv(t *testing.T, token string, rt roundTripFunc) (*webSer
 	dir := t.TempDir()
 	oldStore := store
 	oldTransport := httpClient.Transport
+	oldDelays := assignRetryDelays
+	oldQuotaWait, oldQuotaPoll := unassignQuotaWait, unassignQuotaPoll
+	assignRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	unassignQuotaWait = 25 * time.Millisecond
+	unassignQuotaPoll = 2 * time.Millisecond
 	t.Setenv("COLABSTUDIO_VAULT_KEY", "")
 
 	if err := setDataDir(dir); err != nil {
@@ -67,6 +73,9 @@ func setupIsolatedTestEnv(t *testing.T, token string, rt roundTripFunc) (*webSer
 		m.op.Lock()
 		m.op.Unlock()
 		httpClient.Transport = oldTransport
+		assignRetryDelays = oldDelays
+		unassignQuotaWait = oldQuotaWait
+		unassignQuotaPoll = oldQuotaPoll
 		store = oldStore
 		_ = setDataDir("")
 		setWebServerMode(false)
@@ -770,5 +779,188 @@ func TestComposeWebPage(t *testing.T) {
 		if strings.Contains(body, leftover) {
 			t.Fatalf("composed HTML still has placeholder %q", leftover)
 		}
+	}
+}
+
+func TestWebServerStartIdempotentAllocatedAndLogoutRevocation(t *testing.T) {
+	if isToyboxBootingState("allocated") {
+		t.Fatal("allocated must not be considered booting state")
+	}
+	const testToken = "test-revocation-token-123456"
+	srv, _, m, _ := setupIsolatedTestEnv(t, testToken, nil)
+	h := srv.Handler()
+
+	// 1. Online GLM-5.3 with identical POST /api/v1/service/start -> 200 alreadyRunning (not 409).
+	if err := m.put(ServiceRecord{
+		ID:            "idem-1",
+		ServiceType:   ServiceTypeGLM53,
+		Accelerator:   "G4",
+		Variant:       "2.51",
+		ContextLength: 131072,
+		Runtime:       "compat/bS1zLWlkZW0=",
+		RemoteRoot:    ".colabstudio/idem-1",
+		State:         "online",
+		URL:           "https://idem-test.trycloudflare.com",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/service/start", strings.NewReader(`{"serviceType":"glm53","accelerator":"G4","variant":"2.51","contextLength":131072}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"alreadyRunning":true`) {
+		t.Fatalf("idempotent start = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Login cookie is rejected immediately after /api/auth/logout.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"token":"`+testToken+`"}`))
+	req.Header.Set("X-Requested-With", "ColabStudio")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessionCookie = c
+			break
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
+	req.Header.Set("X-Requested-With", "ColabStudio")
+	req.AddCookie(sessionCookie)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("logout = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/service/catalog", nil)
+	req.AddCookie(sessionCookie)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked session cookie, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 3. Allocation policy update & CancelWake REST endpoints.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/policy", strings.NewReader(`{"preset":"a100_to_g4","maxRounds":4,"intervalSec":30}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 modifying policy while active, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	if err := m.put(ServiceRecord{ID: "idem-1", ServiceType: ServiceTypeGLM53, Accelerator: "G4", Variant: "2.51", ContextLength: 131072, State: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/policy", strings.NewReader(`{"preset":"a100_to_g4","maxRounds":4,"intervalSec":30}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"preset":"a100_to_g4"`) {
+		t.Fatalf("POST /api/v1/service/policy = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/wake/cancel", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 when cancelling idle wake, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/guard", strings.NewReader(`{"idleStopEnabled":true,"idleStopMinutes":45,"maxRuntimeEnabled":true,"maxRuntimeHours":8}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"idleStopMinutes":45`) {
+		t.Fatalf("POST /api/v1/service/guard = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHasExplicitServeFlagSameRuntimeProtectionAndStartFailFast(t *testing.T) {
+	if hasExplicitServeFlag([]string{"-print-token"}) || hasExplicitServeFlag([]string{"--rotate-token"}) {
+		t.Fatal("-print-token and -rotate-token must not imply -serve")
+	}
+	if !hasExplicitServeFlag([]string{"-serve"}) {
+		t.Fatal("-serve must return true")
+	}
+
+	compatName := "compat/" + base64.RawURLEncoding.EncodeToString([]byte("m-s-cross"))
+	if !sameRuntimeName(compatName, "runtimes/m-s-cross") {
+		t.Fatalf("sameRuntimeName(%q, runtimes/m-s-cross) = false, want true", compatName)
+	}
+
+	const testToken = "tok-cross-runtime-1234"
+	srv, s, m, _ := setupIsolatedTestEnv(t, testToken, func(req *http.Request) (*http.Response, error) {
+		u := req.URL.String()
+		switch {
+		case strings.Contains(u, "/oauth2/v2/userinfo"):
+			return mockJSONResponse(http.StatusOK, map[string]string{"email": "tester@example.com", "name": "Tester"}), nil
+		case strings.Contains(u, "colaboratory.googleapis.com") && req.Method == http.MethodGet:
+			return mockJSONResponse(http.StatusOK, map[string]any{
+				"runtimes": []map[string]any{
+					{"name": "runtimes/m-s-cross"},
+				},
+			}), nil
+		default:
+			return mockJSONResponse(http.StatusOK, map[string]any{}), nil
+		}
+	})
+	seedLoggedInAccount(t, s, false)
+	h := srv.Handler()
+
+	// Managed runtime stored as compat/ must protect runtimes/m-s-cross from release without force.
+	if err := m.put(ServiceRecord{
+		ID:          "cross-1",
+		ServiceType: ServiceTypeWhisper,
+		Accelerator: "T4",
+		Variant:     "large-v3-turbo",
+		Runtime:     compatName,
+		State:       "allocated",
+		Account:     "tester@example.com",
+		Binding:     accountBinding("tester@example.com"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runtimes/release", strings.NewReader(`{"name":"runtimes/m-s-cross"}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 conflict protecting compat runtime via runtimes/ name, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Failed allocated startup must return 422 immediately from wait:true rather than waiting full timeout.
+	if err := m.put(ServiceRecord{
+		ID:           "cross-1",
+		ServiceType:  ServiceTypeWhisper,
+		Accelerator:  "T4",
+		Variant:      "large-v3-turbo",
+		Runtime:      compatName,
+		State:        "allocated",
+		StartupPhase: "failed",
+		StartupError: "mock deployment failure",
+		Account:      "tester@example.com",
+		Binding:      accountBinding("tester@example.com"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	startAt := time.Now()
+	_, err := srv.waitForToyboxState(t.Context(), 5*time.Second, func(cur ServiceStatus) (bool, error) {
+		if !cur.Operating && cur.StartupPhase == "failed" {
+			return true, fmt.Errorf("%s", firstNonEmpty(cur.StartupError, cur.Message, "启动失败"))
+		}
+		return false, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "mock deployment failure") || time.Since(startAt) > time.Second {
+		t.Fatalf("expected fast StartupPhase=failed abort, err=%v elapsed=%v", err, time.Since(startAt))
 	}
 }

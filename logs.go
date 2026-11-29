@@ -182,24 +182,20 @@ func (s *Studio) Logs(name string, lines int) (InstanceLog, error) {
 	if lines < 1 || lines > 2000 {
 		return InstanceLog{}, errors.New("日志行数需介于 1 与 2000 之间")
 	}
-	s.mu.Lock()
 	p, e := s.proxy(name)
-	var secrets []string
-	if e == nil {
-		if b, re := store.Get("access-token"); re == nil {
-			var token Token
-			if json.Unmarshal(b, &token) == nil {
-				secrets = append(secrets, token.Access, token.Refresh)
-			}
-		}
-		if b, re := store.Get("refresh-token"); re == nil {
-			secrets = append(secrets, string(b))
-		}
-		secrets = append(secrets, tunnelRedactionSecrets()...)
-	}
-	s.mu.Unlock()
 	if e != nil {
 		return InstanceLog{}, e
 	}
+	var secrets []string
+	if b, re := store.Get("access-token"); re == nil {
+		var token Token
+		if json.Unmarshal(b, &token) == nil {
+			secrets = append(secrets, token.Access, token.Refresh)
+		}
+	}
+	if b, re := store.Get("refresh-token"); re == nil {
+		secrets = append(secrets, string(b))
+	}
+	secrets = append(secrets, tunnelRedactionSecrets()...)
 	return readInstanceLog(httpClient, p, lines, secrets...)
 }

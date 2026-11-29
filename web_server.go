@@ -97,6 +97,20 @@ func (l *authFailureLimiter) recordFailure(ip string, now time.Time) {
 				delete(l.buckets, k)
 			}
 		}
+		for len(l.buckets) >= maxAuthBucketEntries {
+			var oldestKey string
+			var oldestReset time.Time
+			for k, v := range l.buckets {
+				if oldestKey == "" || v.resetAt.Before(oldestReset) {
+					oldestKey = k
+					oldestReset = v.resetAt
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(l.buckets, oldestKey)
+		}
 	}
 	b := l.buckets[ip]
 	if !now.Before(b.resetAt) {
@@ -107,13 +121,15 @@ func (l *authFailureLimiter) recordFailure(ip string, now time.Time) {
 }
 
 type webServer struct {
-	studio       *Studio
-	tokenHash    [32]byte
-	sessionKey   [32]byte
-	limiter      *authFailureLimiter
-	pollInterval time.Duration
-	version      string
-	mux          *http.ServeMux
+	studio          *Studio
+	tokenHash       [32]byte
+	sessionKey      [32]byte
+	revokedMu       sync.Mutex
+	revokedSessions map[string]time.Time
+	limiter         *authFailureLimiter
+	pollInterval    time.Duration
+	version         string
+	mux             *http.ServeMux
 }
 
 func newWebServer(studio *Studio, token string) (*webServer, error) {
@@ -124,18 +140,19 @@ func newWebServer(studio *Studio, token string) (*webServer, error) {
 		return nil, err
 	}
 	tokenHash := sha256.Sum256([]byte(token))
-	mac := hmac.New(sha256.New, tokenHash[:])
-	mac.Write([]byte("colabstudio-web-session-v1"))
 	var sessionKey [32]byte
-	copy(sessionKey[:], mac.Sum(nil))
+	if _, err := rand.Read(sessionKey[:]); err != nil {
+		return nil, err
+	}
 
 	srv := &webServer{
-		studio:       studio,
-		tokenHash:    tokenHash,
-		sessionKey:   sessionKey,
-		limiter:      newAuthFailureLimiter(authFailureLimit, authFailureWindow),
-		pollInterval: time.Second,
-		version:      toyboxVersion,
+		studio:          studio,
+		tokenHash:       tokenHash,
+		sessionKey:      sessionKey,
+		revokedSessions: map[string]time.Time{},
+		limiter:         newAuthFailureLimiter(authFailureLimit, authFailureWindow),
+		pollInterval:    time.Second,
+		version:         toyboxVersion,
 	}
 	srv.mux = srv.buildMux()
 	return srv, nil
@@ -173,6 +190,20 @@ func (srv *webServer) buildMux() *http.ServeMux {
 	mux.Handle("GET /api/v1/toybox/progress", srv.requireAuth(http.HandlerFunc(srv.handleToyboxProgress)))
 	mux.Handle("GET /api/v1/toybox/logs", srv.requireAuth(http.HandlerFunc(srv.handleToyboxLogs)))
 	mux.Handle("GET /api/v1/toybox/credentials", srv.requireAuth(http.HandlerFunc(srv.handleToyboxCredentials)))
+
+	mux.Handle("GET /api/v1/service/catalog", srv.requireAuth(http.HandlerFunc(srv.handleServiceCatalog)))
+	mux.Handle("POST /api/v1/service/config", srv.requireAuth(http.HandlerFunc(srv.handleServiceConfig)))
+	mux.Handle("POST /api/v1/service/policy", srv.requireAuth(http.HandlerFunc(srv.handleServicePolicy)))
+	mux.Handle("POST /api/v1/service/guard", srv.requireAuth(http.HandlerFunc(srv.handleServiceGuard)))
+	mux.Handle("POST /api/v1/service/start", srv.requireAuth(http.HandlerFunc(srv.handleToyboxStart)))
+	mux.Handle("POST /api/v1/service/stop", srv.requireAuth(http.HandlerFunc(srv.handleToyboxStop)))
+	mux.Handle("POST /api/v1/service/wake", srv.requireAuth(http.HandlerFunc(srv.handleToyboxWake)))
+	mux.Handle("POST /api/v1/service/wake/cancel", srv.requireAuth(http.HandlerFunc(srv.handleServiceWakeCancel)))
+	mux.Handle("POST /api/v1/service/retry", srv.requireAuth(http.HandlerFunc(srv.handleToyboxRetry)))
+	mux.Handle("GET /api/v1/service/progress", srv.requireAuth(http.HandlerFunc(srv.handleToyboxProgress)))
+	mux.Handle("GET /api/v1/service/logs", srv.requireAuth(http.HandlerFunc(srv.handleToyboxLogs)))
+	mux.Handle("GET /api/v1/service/credentials", srv.requireAuth(http.HandlerFunc(srv.handleToyboxCredentials)))
+
 	mux.Handle("GET /api/v1/runtimes", srv.requireAuth(http.HandlerFunc(srv.handleRuntimes)))
 	mux.Handle("POST /api/v1/runtimes/release", srv.requireAuth(http.HandlerFunc(srv.handleRuntimesRelease)))
 	return mux
@@ -203,7 +234,9 @@ func shouldRunWebServer(args []string) bool {
 			break
 		}
 		switch strings.ToLower(strings.TrimSpace(a)) {
-		case "-serve", "--serve", "-serve=true", "--serve=true", "-serve=1", "--serve=1":
+		case "-serve", "--serve", "-serve=true", "--serve=true", "-serve=1", "--serve=1",
+			"-print-token", "--print-token", "-print-token=true", "--print-token=true",
+			"-rotate-token", "--rotate-token", "-rotate-token=true", "--rotate-token=true":
 			return true
 		}
 	}
@@ -416,6 +449,7 @@ func runWebServerCLI(args []string) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(ctx)
+		activeStudio.services().closeKeepAlive()
 		return 0
 	}
 }
@@ -442,6 +476,49 @@ func (srv *webServer) signSessionCookie(now time.Time) (string, error) {
 	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
+func sessionDigest(raw string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(raw)))
+	return hex.EncodeToString(sum[:])
+}
+
+func (srv *webServer) revokeSessionCookie(raw string, now time.Time) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !srv.verifySessionCookie(trimmed, now) {
+		return
+	}
+	exp := now.Add(sessionCookieTTL)
+	parts := strings.Split(trimmed, ".")
+	if len(parts) == 4 {
+		if ts, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+			exp = time.Unix(ts, 0)
+		}
+	}
+	key := sessionDigest(trimmed)
+	srv.revokedMu.Lock()
+	defer srv.revokedMu.Unlock()
+	for k, until := range srv.revokedSessions {
+		if !now.Before(until) {
+			delete(srv.revokedSessions, k)
+		}
+	}
+	srv.revokedSessions[key] = exp
+}
+
+func (srv *webServer) isSessionRevoked(raw string, now time.Time) bool {
+	key := sessionDigest(raw)
+	srv.revokedMu.Lock()
+	defer srv.revokedMu.Unlock()
+	until, ok := srv.revokedSessions[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(srv.revokedSessions, key)
+		return false
+	}
+	return true
+}
+
 func (srv *webServer) verifySessionCookie(raw string, now time.Time) bool {
 	parts := strings.Split(strings.TrimSpace(raw), ".")
 	if len(parts) != 4 {
@@ -466,7 +543,7 @@ func (srv *webServer) verifySessionCookie(raw string, now time.Time) bool {
 	if nowUnix > exp || issued > nowUnix+60 || exp-issued > int64(sessionCookieTTL.Seconds())+60 {
 		return false
 	}
-	return true
+	return !srv.isSessionRevoked(raw, now)
 }
 
 func clientIP(r *http.Request) string {
@@ -768,6 +845,9 @@ func (srv *webServer) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (srv *webServer) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+		srv.revokeSessionCookie(cookie.Value, time.Now())
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
@@ -830,7 +910,7 @@ func (srv *webServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 func isToyboxBootingState(state string) bool {
 	switch state {
-	case "starting", "allocating", "allocated", "installing":
+	case "starting", "allocating", "installing":
 		return true
 	default:
 		return false
@@ -876,15 +956,41 @@ func (srv *webServer) waitForToyboxState(ctx context.Context, timeout time.Durat
 		case <-ctx.Done():
 			return st, ctx.Err()
 		case <-deadline.C:
-			return st, errors.New("等待 Toybox 状态变更超时")
+			return st, errors.New("等待服务状态变更超时")
 		case <-ticker.C:
 		}
 	}
 }
 
+func (srv *webServer) handleServiceCatalog(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"services": srv.studio.ServiceCatalog(),
+	})
+}
+
+func (srv *webServer) handleServiceConfig(w http.ResponseWriter, r *http.Request) {
+	var req ServiceConfigInput
+	if err := decodeOptionalJSONBody(w, r, maxRESTBodyBytes, &req, false); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := srv.studio.SaveServiceConfig(req); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": srv.studio.ServiceStatus(),
+	})
+}
+
 func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		ServiceType    string `json:"serviceType"`
 		Accelerator    string `json:"accelerator"`
+		Variant        string `json:"variant"`
+		ContextLength  int    `json:"contextLength"`
 		Wait           bool   `json:"wait"`
 		TimeoutSeconds int    `json:"timeoutSeconds"`
 	}
@@ -893,7 +999,46 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	st := srv.studio.ServiceStatus()
-	if acc := strings.TrimSpace(req.Accelerator); acc != "" && !strings.EqualFold(acc, st.Accelerator) {
+	hasConfigFields := strings.TrimSpace(req.ServiceType) != "" || strings.TrimSpace(req.Variant) != "" || req.ContextLength > 0
+	if hasConfigFields {
+		nextType := st.ServiceType
+		if strings.TrimSpace(req.ServiceType) != "" {
+			nextType = normalizeServiceType(req.ServiceType)
+		}
+		targetAcc := strings.TrimSpace(req.Accelerator)
+		if targetAcc == "" {
+			targetAcc = st.Accelerator
+		}
+		targetVar := strings.TrimSpace(req.Variant)
+		if targetVar == "" {
+			targetVar = st.Variant
+		}
+		targetCtx := req.ContextLength
+		if targetCtx == 0 {
+			targetCtx = st.ContextLength
+		}
+		needsSave := nextType != st.ServiceType
+		if !needsSave {
+			if opt, err := validateServiceConfig(nextType, targetAcc, targetVar, targetCtx); err != nil {
+				needsSave = true
+			} else if opt.Accelerator != st.Accelerator || opt.Variant != st.Variant || opt.ContextLength != st.ContextLength {
+				needsSave = true
+			}
+		}
+		if needsSave {
+			if err := srv.studio.SaveServiceConfig(ServiceConfigInput{
+				ServiceType:   nextType,
+				Accelerator:   req.Accelerator,
+				Variant:       req.Variant,
+				ContextLength: req.ContextLength,
+				Confirmed:     true,
+			}); err != nil {
+				writeJSONError(w, http.StatusConflict, err.Error())
+				return
+			}
+			st = srv.studio.ServiceStatus()
+		}
+	} else if acc := strings.TrimSpace(req.Accelerator); acc != "" && !strings.EqualFold(acc, st.Accelerator) {
 		if err := srv.studio.SaveMachineType(acc, true); err != nil {
 			writeJSONError(w, http.StatusConflict, err.Error())
 			return
@@ -930,9 +1075,11 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	waitTimeout := clampWaitTimeout(req.TimeoutSeconds)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(waitTimeout + 15*time.Second))
 	startedAt := time.Now()
 	sawActive := isToyboxBootingState(st.State) || st.Operating
-	finalSt, err := srv.waitForToyboxState(r.Context(), clampWaitTimeout(req.TimeoutSeconds), func(cur ServiceStatus) (bool, error) {
+	finalSt, err := srv.waitForToyboxState(r.Context(), waitTimeout, func(cur ServiceStatus) (bool, error) {
 		if cur.State == "online" && !cur.StopRequested && cur.URL != "" {
 			return true, nil
 		}
@@ -940,11 +1087,14 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 			sawActive = true
 			return false, nil
 		}
-		if cur.State == "lost" || cur.State == "disconnected" {
-			return true, errors.New(firstNonEmpty(cur.StartupError, cur.Message, "Toybox 启动失败"))
+		if !cur.Operating && cur.StartupPhase == "failed" {
+			return true, errors.New(firstNonEmpty(cur.StartupError, cur.Message, serviceDisplayName(cur.ServiceType)+" 启动失败"))
+		}
+		if cur.State == "lost" || cur.State == "disconnected" || cur.State == "failed" || cur.State == "uncertain" {
+			return true, errors.New(firstNonEmpty(cur.StartupError, cur.Message, serviceDisplayName(cur.ServiceType)+" 启动失败"))
 		}
 		if !cur.Operating && cur.State == "stopped" && (sawActive || time.Since(startedAt) > 3*time.Second) {
-			return true, errors.New(firstNonEmpty(cur.StartupError, cur.Message, "Toybox 启动失败"))
+			return true, errors.New(firstNonEmpty(cur.StartupError, cur.Message, serviceDisplayName(cur.ServiceType)+" 启动失败"))
 		}
 		return false, nil
 	})
@@ -1023,9 +1173,14 @@ func (srv *webServer) handleToyboxStop(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	finalSt, err := srv.waitForToyboxState(r.Context(), clampWaitTimeout(req.TimeoutSeconds), func(cur ServiceStatus) (bool, error) {
+	waitTimeout := clampWaitTimeout(req.TimeoutSeconds)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(waitTimeout + 15*time.Second))
+	finalSt, err := srv.waitForToyboxState(r.Context(), waitTimeout, func(cur ServiceStatus) (bool, error) {
 		if (cur.State == "stopped" || cur.State == "") && cur.Runtime == "" {
 			return true, nil
+		}
+		if cur.State == "lost" && cur.Runtime == "" {
+			return true, errors.New(firstNonEmpty(cur.Message, "云端实例已结束"))
 		}
 		return false, nil
 	})
@@ -1051,6 +1206,49 @@ func (srv *webServer) handleToyboxWake(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok":      true,
+		"service": srv.studio.ServiceStatus(),
+	})
+}
+
+func (srv *webServer) handleServicePolicy(w http.ResponseWriter, r *http.Request) {
+	var req AllocationPolicy
+	if err := decodeOptionalJSONBody(w, r, maxRESTBodyBytes, &req, true); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := srv.studio.SaveAllocationPolicy(req); err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": srv.studio.ServiceStatus(),
+	})
+}
+
+func (srv *webServer) handleServiceGuard(w http.ResponseWriter, r *http.Request) {
+	var req ServiceGuard
+	if err := decodeOptionalJSONBody(w, r, maxRESTBodyBytes, &req, true); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := srv.studio.SaveServiceGuard(req); err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": srv.studio.ServiceStatus(),
+	})
+}
+
+func (srv *webServer) handleServiceWakeCancel(w http.ResponseWriter, _ *http.Request) {
+	if err := srv.studio.CancelWake(); err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"service": srv.studio.ServiceStatus(),
 	})
@@ -1102,17 +1300,31 @@ func (srv *webServer) handleToyboxCredentials(w http.ResponseWriter, _ *http.Req
 		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	password, _ := srv.studio.ToyboxPassword()
-	apiToken, _ := srv.studio.ToyboxAPIToken()
+	st := srv.studio.ServiceStatus()
+	password, pErr := srv.studio.ToyboxPassword()
+	apiToken, tErr := srv.studio.ToyboxAPIToken()
+	if st.Runtime != "" || st.ID != "" {
+		if pErr != nil {
+			writeJSONError(w, http.StatusUnprocessableEntity, pErr.Error())
+			return
+		}
+		if tErr != nil {
+			writeJSONError(w, http.StatusUnprocessableEntity, tErr.Error())
+			return
+		}
+	}
 	apiBaseURL, _ := srv.studio.toyboxAPIBaseURL()
 	webURL, _ := srv.studio.toyboxVerifiedURL()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
-		"url":        webURL,
-		"password":   password,
-		"apiBaseURL": apiBaseURL,
-		"apiToken":   apiToken,
-		"access":     access,
+		"ok":               true,
+		"serviceType":      st.ServiceType,
+		"modelName":        st.ModelName,
+		"url":              webURL,
+		"password":         password,
+		"apiBaseURL":       apiBaseURL,
+		"anthropicBaseURL": st.AnthropicURL,
+		"apiToken":         apiToken,
+		"access":           access,
 	})
 }
 
@@ -1151,9 +1363,9 @@ func (srv *webServer) handleRuntimesRelease(w http.ResponseWriter, r *http.Reque
 
 	managed := srv.studio.ServiceStatus().Runtime
 	if req.Name != "" {
-		if managed != "" && req.Name == managed {
+		if sameRuntimeName(req.Name, managed) {
 			if !req.Force {
-				writeJSONError(w, http.StatusConflict, "当前实例为 Toybox 托管运行中实例；请改用 POST /api/v1/toybox/stop 安全停机，或显式传 force:true 强制释放")
+				writeJSONError(w, http.StatusConflict, "当前实例为服务托管运行中实例；请改用 POST /api/v1/service/stop 安全停机，或显式传 force:true 强制释放")
 				return
 			}
 			if err := srv.studio.forceReleaseToybox(); err != nil {
@@ -1187,11 +1399,11 @@ func (srv *webServer) handleRuntimesRelease(w http.ResponseWriter, r *http.Reque
 	skipped := make([]map[string]string, 0)
 	failed := make([]map[string]string, 0)
 	for _, rt := range rts {
-		if managed != "" && rt.Name == managed {
+		if sameRuntimeName(rt.Name, managed) {
 			if !req.Force {
 				skipped = append(skipped, map[string]string{
 					"name":   rt.Name,
-					"reason": "Toybox 托管实例受保护（未传 force:true，已跳过）",
+					"reason": "托管实例受保护（未传 force:true，已跳过）",
 				})
 				continue
 			}

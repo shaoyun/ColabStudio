@@ -140,7 +140,9 @@ func (v *credentialVault) save(values map[string][]byte) error {
 	}
 	defer os.Remove(f.Name())
 	if e = f.Chmod(0600); e == nil {
-		_, e = f.Write(encrypted)
+		if _, e = f.Write(encrypted); e == nil {
+			e = f.Sync()
+		}
 	}
 	closeErr := f.Close()
 	if e != nil || closeErr != nil {
@@ -148,6 +150,10 @@ func (v *credentialVault) save(values map[string][]byte) error {
 	}
 	if e = os.Rename(f.Name(), v.path); e != nil {
 		return errors.New("无法替换加密登录文件")
+	}
+	if dir, de := os.Open(filepath.Dir(v.path)); de == nil {
+		_ = dir.Sync()
+		dir.Close()
 	}
 	v.values = values
 	return nil

@@ -1,5 +1,5 @@
 (()=>{
- setView('services');
+ setView('services');selectServiceTab('assets');
  applyDriveStatus({connected:true,email:'owner@example.invalid',expectedEmail:'owner@example.invalid',status:'connected',folder:'saved-folder'});
  if(document.getElementById('connectDrive').textContent!=='重新授权'||!document.getElementById('driveBadge').textContent.includes('Drive 已连接'))throw new Error('已连接仍显示连接 Drive');
  if(document.getElementById('openDriveFolder').disabled||document.getElementById('openDriveFolder').textContent!=='打开保存目录')throw new Error('已连接目录不可打开');

@@ -5,14 +5,15 @@ COOKIE='__Host-colabstudio_session'
 OPENAI_CORS_HEADERS={
     'Access-Control-Allow-Origin':'*',
     'Access-Control-Allow-Methods':'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers':'Authorization, Content-Type, X-API-Key, x-goog-api-key, OpenAI-Beta',
+    'Access-Control-Allow-Headers':'Authorization, Content-Type, X-API-Key, x-api-key, x-goog-api-key, OpenAI-Beta, Anthropic-Version, anthropic-version, anthropic-beta',
     'Access-Control-Expose-Headers':'Content-Disposition',
     'Access-Control-Max-Age':'86400',
 }
 
 class AccessGuard:
-    def __init__(self,root):
+    def __init__(self,root,title='H3 Toybox'):
         self.root=pathlib.Path(root)
+        self.title=str(title or 'H3 Toybox')
         self.mutex=threading.RLock()
         self.attempts={}
         self.last_marker=0
@@ -44,9 +45,13 @@ class AccessGuard:
         return payload+'.'+signature
     def valid(self,header,c):
         try:
-            jar=http.cookies.SimpleCookie();jar.load(header or '')
-            token=jar[COOKIE].value
-            if len(token)>2048:return False
+            token=''
+            for part in (header or '').split(';'):
+                name,sep,val=part.strip().partition('=')
+                if sep and name.strip()==COOKIE:
+                    token=val.strip().strip('"')
+                    break
+            if not token or len(token)>2048:return False
             payload,signature=token.rsplit('.',1)
             expected=hmac.new(bytes.fromhex(c['session_key']),payload.encode(),hashlib.sha256).hexdigest()
             if not hmac.compare_digest(signature,expected):return False
@@ -68,35 +73,44 @@ class AccessGuard:
                 vals=qs.get(param)
                 if vals and vals[0].strip():return vals[0].strip()
         return ''
-    def send_openai_error(self,h,status,message,err_type='invalid_request_error',code=None):
+    def send_openai_error(self,h,status,message,err_type='invalid_request_error',code=None,protocol='openai'):
         h.send_response(status)
         h.send_header('Content-Type','application/json; charset=utf-8')
         h.send_header('Cache-Control','no-store')
         h.send_header('X-Content-Type-Options','nosniff')
         for k,v in OPENAI_CORS_HEADERS.items():h.send_header(k,v)
-        data=json.dumps({'error':{'message':message,'type':err_type,'param':None,'code':code}},ensure_ascii=False).encode('utf-8')
+        if protocol=='anthropic':
+            payload={'type':'error','error':{'type':err_type,'message':message}}
+        else:
+            payload={'error':{'message':message,'type':err_type,'param':None,'code':code}}
+        data=json.dumps(payload,ensure_ascii=False).encode('utf-8')
         h.send_header('Content-Length',str(len(data)))
+        if status>=400 or getattr(h,'command','') in {'POST','PUT','PATCH'}:
+            h.send_header('Connection','close')
+            h.close_connection=True
         h.end_headers()
         if h.command!='HEAD':h.wfile.write(data)
     def check_api(self,h,allow_query=False):
+        return self.check_api_protocol(h,protocol='openai',allow_query=allow_query)
+    def check_api_protocol(self,h,protocol='openai',allow_query=False):
         try:c=self.load()
         except Exception:
-            self.send_openai_error(h,503,'Access configuration unavailable','server_error','auth_unavailable')
+            self.send_openai_error(h,503,'Access configuration unavailable','api_error' if protocol=='anthropic' else 'server_error','auth_unavailable',protocol=protocol)
             return False,''
         if h.headers.get('X-Forwarded-Proto','').lower()=='http':
-            self.send_openai_error(h,403,'HTTPS required','invalid_request_error','https_required')
+            self.send_openai_error(h,403,'HTTPS required','invalid_request_error','https_required',protocol=protocol)
             return False,''
         expected=c.get('api_token_hash','')
         if not expected:
-            self.send_openai_error(h,401,'OpenAI API token is not enabled on this instance; update access settings in Colab Studio.','invalid_request_error','api_token_not_configured')
+            self.send_openai_error(h,401,'OpenAI API token is not enabled on this instance; update access settings in Colab Studio.','authentication_error' if protocol=='anthropic' else 'invalid_request_error','api_token_not_configured',protocol=protocol)
             return False,''
         provided=self.extract_api_token(h,allow_query=allow_query)
         if not provided or len(provided)>512:
-            self.send_openai_error(h,401,'Invalid API Key','invalid_request_error','invalid_api_key')
+            self.send_openai_error(h,401,'Invalid API Key','authentication_error' if protocol=='anthropic' else 'invalid_request_error','invalid_api_key',protocol=protocol)
             return False,''
         actual=hashlib.sha256(provided.encode('utf-8')).hexdigest()
         if not hmac.compare_digest(actual,expected):
-            self.send_openai_error(h,401,'Invalid API Key','invalid_request_error','invalid_api_key')
+            self.send_openai_error(h,401,'Invalid API Key','authentication_error' if protocol=='anthropic' else 'invalid_request_error','invalid_api_key',protocol=protocol)
             return False,''
         return True,provided
     def send(self,h,status,body,html=False,location=None,cookie=None):
@@ -104,11 +118,16 @@ class AccessGuard:
         if html:h.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         if location:h.send_header('Location',location)
         if cookie:h.send_header('Set-Cookie',cookie)
-        data=body.encode();h.send_header('Content-Length',str(len(data)));h.end_headers()
+        data=body.encode();h.send_header('Content-Length',str(len(data)))
+        if status>=400 or getattr(h,'command','') in {'POST','PUT','PATCH'}:
+            h.send_header('Connection','close')
+            h.close_connection=True
+        h.end_headers()
         if h.command!='HEAD':h.wfile.write(data)
     def page(self,message='请输入 Colab Studio 中的访问密码。'):
         # Messages are fixed constants, never reflect submitted passwords or request paths.
-        return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toybox 登录</title><style>body{font:16px system-ui;max-width:380px;margin:12vh auto;padding:24px;color:#20362a}input,button{font:inherit;padding:12px;box-sizing:border-box;width:100%;margin:8px 0}button{background:#287553;color:white;border:0;border-radius:6px}p{line-height:1.7}</style><h1>H3 Toybox</h1><p>'+message+'</p><form method="post" action="'+LOGIN+'"><label for="password">访问密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button>登录</button></form><p>仅拿到网页链接不能使用服务。</p></html>'
+        title=self.title.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')
+        return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+' 登录</title><style>body{font:16px system-ui;max-width:380px;margin:12vh auto;padding:24px;color:#20362a}input,button{font:inherit;padding:12px;box-sizing:border-box;width:100%;margin:8px 0}button{background:#287553;color:white;border:0;border-radius:6px}p{line-height:1.7}</style><h1>'+title+'</h1><p>'+message+'</p><form method="post" action="'+LOGIN+'"><label for="password">访问密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button>登录</button></form><p>仅拿到网页链接不能使用服务。</p></html>'
     def private_read(self,h,path):
         # Old supervisors require three read-only health/queue APIs. Tunnel requests
         # preserve their public Host and add forwarding headers, so cannot use this.
@@ -124,7 +143,7 @@ class AccessGuard:
             self.send(h,403,'{"error":"HTTPS required"}');return False
         if h.command=='GET' and path==LOGIN:
             self.send(h,200,self.page(),True);return False
-        if h.command=='POST':
+        if h.command in {'POST','PUT','PATCH','DELETE'}:
             origin=urllib.parse.urlsplit(h.headers.get('Origin',''))
             if origin.scheme not in {'http','https'} or origin.netloc!=h.headers.get('Host',''):
                 self.send(h,403,'{"error":"Origin rejected"}');return False

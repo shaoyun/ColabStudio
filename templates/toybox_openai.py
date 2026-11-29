@@ -364,7 +364,7 @@ def _bridge_ref_tags(prompt, n_img, n_vid, n_aud):
 
 
 def _public_base_url(h):
-    host = (h.headers.get('X-Forwarded-Host') or h.headers.get('Host') or '').split(',', 1)[0].strip()
+    host = (h.headers.get('Host') or '').split(',', 1)[0].strip()
     if not host:
         return ''
     proto = (h.headers.get('X-Forwarded-Proto') or '').split(',', 1)[0].strip().lower()
@@ -507,7 +507,7 @@ class OpenAIGateway:
         h.wfile.flush()
 
     def _read_body_bytes(self, h):
-        if h.headers.get('Transfer-Encoding', '').lower() == 'chunked':
+        if 'chunked' in (h.headers.get('Transfer-Encoding') or '').lower():
             raise ValueError('Chunked transfer encoding is not supported')
         raw_len = h.headers.get('Content-Length', '').strip()
         if not raw_len:
@@ -621,7 +621,8 @@ class OpenAIGateway:
         except ValueError as exc:
             return self._send_error(h, 400, str(exc))
         except Exception as exc:
-            return self._send_error(h, 500, f'Server error: {type(exc).__name__}: {exc}', err_type='server_error')
+            h.log_message('OpenAI proxy internal error: %s', type(exc).__name__)
+            return self._send_error(h, 500, f'Server error: {type(exc).__name__}', err_type='server_error')
 
     def _handle_list_models(self, h):
         cfg = self.m.load_config()

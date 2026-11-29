@@ -1,0 +1,40 @@
+{
+  "version": "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0",
+  "maya_repo": "mw00/project-maya",
+  "maya_commit": "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0",
+  "dflash": {
+    "repo": "Anbeeld/GLM-5.3-Flash-DFlash2-GGUF",
+    "revision": "f3569acb7f9cee95e66d24442d75536eb00ab842",
+    "file": "GLM-5.3-Flash-DFlash2-Q4_K_M.gguf",
+    "size": 697017248,
+    "sha256": "f4158ffb805b26c4fe439669c2009908a80ea89e1576ecea4d03eaded18f017c"
+  },
+  "tiers": {
+    "2.51": {
+      "repo": "MikeRoz/GLM-5.3-Flash-Uncensored-2.51bpw-h6-exl3",
+      "revision": "d6eb7f518c1a183f09bc677c1864b5a888625e27",
+      "dir": "MikeRoz-2.51bpw-uncensored",
+      "spec_min_p": "0.95",
+      "min_disk_gib": 112
+    },
+    "3.05": {
+      "repo": "MikeRoz/GLM-5.3-Flash-Uncensored-3.05bpw-h6-exl3",
+      "revision": "5442b975f1235ace8ea1fdeff46599cc078d60aa",
+      "dir": "MikeRoz-3.05bpw-uncensored",
+      "spec_min_p": "0.90",
+      "min_disk_gib": 132
+    },
+    "4.05": {
+      "repo": "MikeRoz/GLM-5.3-Flash-Uncensored-4.05bpw-h6-exl3",
+      "revision": "0f46c18259efb8886839b446e25534f9f2e1fb1e",
+      "dir": "MikeRoz-4.05bpw-uncensored",
+      "spec_min_p": "0.95",
+      "min_disk_gib": 168
+    }
+  },
+  "cloudflared": {
+    "version": "2026.11.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.11.0/cloudflared-linux-amd64",
+    "sha256": "51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+  }
+}

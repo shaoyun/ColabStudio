@@ -20,7 +20,7 @@ func (s *Studio) toyboxVerifiedURL() (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if !readinessFromState(state, time.Now(), r.TunnelURL).Fresh {
+	if !readinessFromStateForVersion(state, expectedServiceVersion(r.ServiceType), time.Now(), r.TunnelURL).Fresh {
 		return "", errors.New("服务状态已过期，请刷新后再复制访问地址")
 	}
 	address, e := urlForToyboxWithCustom(state.URL, r.TunnelURL)

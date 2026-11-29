@@ -11,7 +11,23 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 )
+
+type tunnelHTTPError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *tunnelHTTPError) Error() string { return e.Message }
+
+func tunnelHTTPStatus(err error) int {
+	var he *tunnelHTTPError
+	if errors.As(err, &he) {
+		return he.StatusCode
+	}
+	return 0
+}
 
 // Protocol reference: googlecolab/google-colab-cli, Client.list_assignments/unassign.
 // Credentials stay in Go. No Python CLI process or cookie scraping is involved.
@@ -44,11 +60,18 @@ func tunnelRequest(client *http.Client, base, access, method, path, xsrf string,
 	}
 	resp, e := client.Do(req)
 	if e != nil {
+		var ne interface{ Timeout() bool }
+		if errors.Is(e, context.DeadlineExceeded) || (errors.As(e, &ne) && ne.Timeout()) {
+			return errors.New("连接 EasyColab 兼容接口超时，请稍后核对状态")
+		}
 		return errors.New("无法连接 EasyColab 兼容接口，请检查网络")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("EasyColab 兼容接口 HTTP %d，请稍后重试或检查账号资格", resp.StatusCode)
+		return &tunnelHTTPError{
+			StatusCode: resp.StatusCode,
+			Message:    fmt.Sprintf("EasyColab 兼容接口 HTTP %d，请稍后重试或检查账号资格", resp.StatusCode),
+		}
 	}
 	if out == nil {
 		return nil
@@ -57,7 +80,7 @@ func tunnelRequest(client *http.Client, base, access, method, path, xsrf string,
 	if e != nil {
 		return errors.New("无法读取兼容接口响应")
 	}
-	b = []byte(strings.TrimPrefix(string(b), ")]}'"))
+	b = []byte(strings.TrimPrefix(strings.TrimSpace(string(b)), ")]}'"))
 	if json.Unmarshal(b, out) != nil {
 		return errors.New("兼容接口返回格式无效")
 	}
@@ -72,6 +95,34 @@ func decodeEndpoint(name string) (string, error) {
 		return "", errors.New("无效兼容实例名称")
 	}
 	return string(b), nil
+}
+func normalizedRuntimeEndpoint(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if strings.HasPrefix(name, "compat/") {
+		if ep, err := decodeEndpoint(name); err == nil {
+			return ep
+		}
+		return ""
+	}
+	if strings.HasPrefix(name, "runtimes/") {
+		return strings.TrimPrefix(name, "runtimes/")
+	}
+	return name
+}
+func sameRuntimeName(a, b string) bool {
+	ta, tb := strings.TrimSpace(a), strings.TrimSpace(b)
+	if ta == "" || tb == "" {
+		return false
+	}
+	if ta == tb {
+		return true
+	}
+	ea := normalizedRuntimeEndpoint(ta)
+	eb := normalizedRuntimeEndpoint(tb)
+	return ea != "" && ea == eb
 }
 func mapAssignment(a assignment) Runtime {
 	r := Runtime{Name: "compat/" + base64.RawURLEncoding.EncodeToString([]byte(a.Endpoint)), DisplayName: a.Endpoint, Backend: "EasyColab 兼容接口"}
@@ -136,6 +187,44 @@ func (s *Studio) compatibleRelease(name string) error {
 	}
 	return releaseAssignment(httpClient, tunnelBase, token, endpoint)
 }
+var (
+	unassignQuotaWait = 8 * time.Second
+	unassignQuotaPoll = 1500 * time.Millisecond
+)
+
+func waitEndpointUnassigned(client *http.Client, base, token, endpoint string) {
+	if unassignQuotaWait <= 0 {
+		return
+	}
+	deadline := time.Now().Add(unassignQuotaWait)
+	for {
+		var data struct {
+			Assignments *[]assignment `json:"assignments"`
+		}
+		if e := tunnelRequest(client, base, token, "GET", "assignments?authuser=0", "", &data); e != nil || data.Assignments == nil {
+			return
+		}
+		stillPresent := false
+		for _, a := range *data.Assignments {
+			if a.Endpoint == endpoint {
+				stillPresent = true
+				break
+			}
+		}
+		if !stillPresent || time.Now().After(deadline) {
+			return
+		}
+		wait := unassignQuotaPoll
+		if rem := time.Until(deadline); wait <= 0 || wait > rem {
+			wait = rem
+		}
+		if wait <= 0 {
+			return
+		}
+		time.Sleep(wait)
+	}
+}
+
 func releaseAssignment(client *http.Client, base, token, endpoint string) error {
 	if !endpointPattern.MatchString(endpoint) {
 		return errors.New("无效实例 endpoint")
@@ -150,7 +239,11 @@ func releaseAssignment(client *http.Client, base, token, endpoint string) error 
 	if challenge.Token == "" {
 		return errors.New("释放确认令牌缺失，未提交释放请求")
 	}
-	return tunnelRequest(client, base, token, "POST", path, challenge.Token, nil)
+	if e := tunnelRequest(client, base, token, "POST", path, challenge.Token, nil); e != nil {
+		return e
+	}
+	waitEndpointUnassigned(client, base, token, endpoint)
+	return nil
 }
 func (s *Studio) Backend() map[string]any {
 	s.mu.Lock()

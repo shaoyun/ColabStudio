@@ -41,9 +41,14 @@ class ProgressReporter:
             tmp.replace(self.path)
             self.last_write = now
     def begin_file(self, index, filename, size, completed):
-        self.sample_time = time.monotonic()
-        self.sample_bytes = 0
-        self.set(phase='downloading',fileIndex=index,currentFile=filename,fileBytes=size,currentBytes=0,completedBytes=completed,speedBytes=0,etaSeconds=None)
+        with self.lock:
+            self.sample_time = time.monotonic()
+            self.sample_bytes = 0
+            self.set(phase='downloading',fileIndex=index,currentFile=filename,fileBytes=size,currentBytes=0,completedBytes=completed,speedBytes=0,etaSeconds=None)
+    def reset_sample(self, current_bytes):
+        with self.lock:
+            self.sample_bytes = max(0, int(current_bytes))
+            self.sample_time = time.monotonic()
     def advance(self, current):
         with self.lock:
             current = max(0,min(int(current),self.value['fileBytes']))
@@ -57,16 +62,19 @@ class ProgressReporter:
                 fields.update(speedBytes=speed,etaSeconds=remaining/speed if speed>0 else None)
             self.set(force=False,**fields)
 
-def download_tqdm(base, reporter):
+def download_tqdm(base, reporter, cancel_event=None):
     class DownloadProgress(base):
         def __init__(self,*args,**kwargs):
             kwargs.pop('name',None)
             kwargs['disable'] = False
             super().__init__(*args,**kwargs)
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError('Cancelled during download')
             reporter.advance(self.n)
-            reporter.sample_bytes = self.n
-            reporter.sample_time = time.monotonic()
+            reporter.reset_sample(self.n)
         def update(self,n=1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError('Cancelled during download')
             result=super().update(n)
             reporter.advance(self.n)
             return result

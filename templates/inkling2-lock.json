@@ -1,0 +1,86 @@
+{
+  "version": "5623ceb47d7a01db827460ce1c23e7818a75661b",
+  "strata": {
+    "release_tag": "v0.2.23",
+    "control": {
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.23/strata-control-0.1.70-linux-x86_64.tar.gz",
+      "sha256": "f38d85bd5bd19393808e2bd0c7867e34c4fed968065371d77f37c11c451eeb6a"
+    },
+    "engine_cuda12": {
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.23/strata-inkling-0.1.71-linux-x86_64-cuda-cuda12.tar.gz",
+      "sha256": "8b728c05677bd04169f5ff48a46b2938c15c7b76d8dba666ade3b18c52f9f2ba"
+    },
+    "engine_cuda13": {
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.23/strata-inkling-0.1.71-linux-x86_64-cuda-cuda13.tar.gz",
+      "sha256": "c4c84c8db2b87f5c0728cf0a7e31668d2016e6eea597064557c8bc1739a2c59c"
+    },
+    "repo": "strata-engine/Inkling-2-Mini-Strata",
+    "revision": "5623ceb47d7a01db827460ce1c23e7818a75661b",
+    "packs": {
+      "sq20": {
+        "file": "Inkling-2-Mini-SQv2-20.strata",
+        "size": 19374768128,
+        "sha256": "429671f8eb5b50e593856e6eb82ebb7da9d1f07e99b553438b196f72cc86a6d6",
+        "min_disk_gib": 28,
+        "min_vram_gib": 26.0,
+        "model_id": "inkling-2-mini-sq-20"
+      },
+      "sq15": {
+        "file": "Inkling-2-Mini-SQ-15.strata",
+        "size": 14348316672,
+        "sha256": "2ea32eed533afba257e2cbee7b073dc2c3da80fe55d1d2d794779b5498e30737",
+        "min_disk_gib": 22,
+        "min_vram_gib": 16.0,
+        "model_id": "inkling-2-mini-sq-15"
+      }
+    },
+    "vision": {
+      "file": "Inkling-2-Mini-Vision-v2.strata",
+      "size": 636551168,
+      "sha256": "34a176505276729b58744fc9ee40a5005bbff9a590d8e1f7dbe82baf33ef07d5"
+    },
+    "dflash2": {
+      "repo": "strata-engine/Inkling-2-Mini-DFlash2",
+      "revision": "04ecd36faef74e696f0a7b6b3c119264442a6234",
+      "file": "Inkling-2-Mini-DFlash2-mix.safetensors",
+      "dest_name": "dflash2.safetensors",
+      "size": 551600700,
+      "sha256": "cf7dbb08560dfd99544af0cdbab2915406fc571f516b19aff0fe113b9458d387"
+    },
+    "tokenizer_files": [
+      "tokenizer.json",
+      "chat_template.jinja"
+    ]
+  },
+  "llama_cpp": {
+    "fallback_tag": "b12843",
+    "cuda_prefix": "ubuntu-cuda-12."
+  },
+  "gguf": {
+    "repo": "unsloth/Inkling-2-Mini-GGUF",
+    "revision": "8078d149286eec7193795413b9e0643da6d11fa1",
+    "min_disk_gib": 26,
+    "files": [
+      {
+        "file": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+        "size": 17629760736,
+        "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+      },
+      {
+        "file": "mmproj-F16.gguf",
+        "size": 639348160,
+        "sha256": "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+      },
+      {
+        "file": "dspark-Inkling-2-Mini-Q8_0.gguf",
+        "size": 503889952,
+        "sha256": "3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0"
+      }
+    ]
+  },
+  "cloudflared": {
+    "version": "2026.11.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.11.0/cloudflared-linux-amd64",
+    "sha256": "51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+  }
+}

@@ -118,6 +118,9 @@ func (s *Studio) ImportEasyColabConfig() error {
 	}
 	paths, e := platformOpenJSONDialog("选择 EasyColab / Colab CLI OAuth 配置", "选择 oauth_config.json；不会读取或导入现有账号 token。", true)
 	if e != nil {
+		if isWebServerMode() {
+			return e
+		}
 		return errors.New("无法打开配置选择窗口")
 	}
 	if len(paths) == 0 {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -61,16 +62,28 @@ func cachedProfileFor(data []byte, binding string, now time.Time) (AccountProfil
 	return c.Profile, true
 }
 
+var profileFetchMu sync.Mutex
+
 // Profile uses the current OAuth credential, never the browser's default account.
 // Cache and binding are encrypted by the existing vault, with no extra Keychain item.
 func (s *Studio) Profile() (AccountProfile, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	refresh, e := store.Get("refresh-token")
 	if e != nil {
 		return AccountProfile{}, errors.New("尚未连接 Google 账号")
 	}
 	binding := credentialBinding(refresh)
+	if b, e := store.Get("account-profile"); e == nil {
+		if p, ok := cachedProfileFor(b, binding, time.Now()); ok {
+			return p, nil
+		}
+	}
+	profileFetchMu.Lock()
+	defer profileFetchMu.Unlock()
+	refresh, e = store.Get("refresh-token")
+	if e != nil {
+		return AccountProfile{}, errors.New("尚未连接 Google 账号")
+	}
+	binding = credentialBinding(refresh)
 	if b, e := store.Get("account-profile"); e == nil {
 		if p, ok := cachedProfileFor(b, binding, time.Now()); ok {
 			return p, nil

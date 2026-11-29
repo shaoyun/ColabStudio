@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 )
 
 var errSecretNotFound = mygo.ErrSecretNotFound
@@ -25,6 +26,13 @@ func platformKeepAwake(reason string) func() {
 	return mygo.Power.KeepAwake(reason, false)
 }
 
+func platformKeepRunning(reason string) func() {
+	if isWebServerMode() {
+		return func() {}
+	}
+	return mygo.Power.KeepRunning(reason)
+}
+
 func platformOpenExternal(address string) error {
 	if isWebServerMode() {
 		return errors.New("当前为 Web 服务模式，请在浏览器中打开地址")
@@ -37,6 +45,13 @@ func platformWriteClipboard(text string) {
 		return
 	}
 	mygo.Clipboard.WriteText(text)
+}
+
+func platformWriteSecretClipboard(text string) {
+	if isWebServerMode() {
+		return
+	}
+	_ = mygo.Clipboard.Write(transfer.TextData(text), mygo.ClipboardOptions{Concealed: true})
 }
 
 func platformOpenJSONDialog(title, message string, showHidden bool) ([]string, error) {

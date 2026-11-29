@@ -78,7 +78,7 @@ func startSmoke(w *mygo.Window) {
 				if png, e := w.CapturePage(); e == nil {
 					os.WriteFile(filepath.Join(dir, "startup-diagnostics-demo.png"), png, 0644)
 				}
-				w.Page().Eval(`document.getElementById('serviceLogText').scrollIntoView({block:'center'})`)
+				w.Page().Eval(`setView('services');selectServiceTab('logs');document.getElementById('serviceLogText').scrollIntoView({block:'center'})`)
 				if png, e := w.CapturePage(); e == nil {
 					os.WriteFile(filepath.Join(dir, "startup-log-demo.png"), png, 0644)
 				}
@@ -105,7 +105,7 @@ func startSmoke(w *mygo.Window) {
 				return
 			}
 			if os.Getenv("COLABSTUDIO_VERIFY_SECURITY_LAYOUT") == "1" {
-				w.Page().Eval(`(async()=>{await serviceStatus();setView('services');document.getElementById('webSecurityPanel').scrollIntoView({block:'center'});})()`)
+				w.Page().Eval(`(async()=>{await serviceStatus();setView('services');selectServiceTab('assets');document.getElementById('webSecurityPanel').scrollIntoView({block:'center'});})()`)
 				time.Sleep(200 * time.Millisecond)
 				if png, e := w.CapturePage(); e == nil {
 					os.WriteFile(filepath.Join(dir, "drive-security-layout.png"), png, 0644)
@@ -253,10 +253,10 @@ func startSmoke(w *mygo.Window) {
   if(document.querySelector('.cpu-detect')&&window.verifyMonitor){document.querySelector('.cpu-detect').click();for(let i=0;i<75&&busy;i++)await new Promise(r=>setTimeout(r,1000));}
   let logCheck=null;
   if(window.verifyLogs&&document.querySelector('.view-logs')){document.querySelector('.view-logs').click();for(let i=0;i<45&&logPending;i++)await new Promise(r=>setTimeout(r,1000));logCheck={visible:!document.getElementById('logViewer').hidden,hasText:document.getElementById('logText').textContent.length>0,status:document.getElementById('logStatus').textContent,autoDefault:document.getElementById('autoLogs').checked};const first=document.getElementById('logStatus').textContent;document.getElementById('autoLogs').checked=true;document.getElementById('autoLogs').dispatchEvent(new Event('change'));await new Promise(r=>setTimeout(r,6500));for(let i=0;i<20&&logPending;i++)await new Promise(r=>setTimeout(r,500));logCheck.autoRefreshed=document.getElementById('logStatus').textContent!==first;document.getElementById('autoLogs').checked=false;document.getElementById('autoLogs').dispatchEvent(new Event('change'));logCheck.timerStopped=logTimer===null;logCheck.followLatest=document.getElementById('followLogs').checked;}
-  const row=document.querySelector('.runtime');
+  const row=document.querySelector('#runtimes .runtime');
   let releaseCancelled=false;
   if(row){row.querySelector('.danger').click();await new Promise(r=>setTimeout(r,100));const shown=document.getElementById('confirm').open;document.getElementById('cancel').click();releaseCancelled=shown&&!document.getElementById('confirm').open;}
-  return {connected:document.getElementById('status').textContent.includes('已连接'),busy,notice:document.getElementById('notice').textContent,runtimeCount:document.getElementById('count').textContent,compatible,allocationRemoved:!document.querySelector('.allocation'),releaseCancelled,logCheck,accountNamePresent:!!document.getElementById('accountName')?.textContent&&document.getElementById('accountName')?.textContent!=='Google Colab',accountEmailPresent:document.getElementById('accountEmail')?.textContent.includes('@'),balance:document.getElementById('balance')?.textContent,burnRate:document.getElementById('burnRate')?.textContent,resourceText:document.querySelector('.resource-grid')?.textContent,cpuFields:Array.from(document.querySelectorAll('.cpu-fields dd')).map(x=>x.textContent),cpuStatus:document.querySelector('.cpu-block .resource-message')?.textContent};
+  return {connected:document.getElementById('status').textContent.includes('已连接'),busy,notice:document.getElementById('notice').textContent,runtimeCount:document.getElementById('count').textContent,compatible,allocationRemoved:!document.querySelector('.allocation'),releaseCancelled,logCheck,accountNamePresent:!!document.getElementById('accountName')?.textContent&&document.getElementById('accountName')?.textContent!=='Google Colab',accountEmailPresent:document.getElementById('accountEmail')?.textContent.includes('@'),balance:document.getElementById('balance')?.textContent,burnRate:document.getElementById('burnRate')?.textContent,resourceText:document.querySelector('#runtimes .resource-grid')?.textContent,cpuFields:Array.from(document.querySelectorAll('.cpu-fields dd')).map(x=>x.textContent),cpuStatus:document.querySelector('.cpu-block .resource-message')?.textContent};
  })()`)
 				report := map[string]any{"result": result}
 				if e != nil {
@@ -301,6 +301,7 @@ func startSmoke(w *mygo.Window) {
 				return
 			}
 			result, e := w.Page().Eval(`(async()=>{
+   setView('overview');
    if(!document.getElementById('status').textContent.includes('未连接'))return {skipped:'已有连接，跳过截图和未连接测试'};
    const initial={title:document.title,lang:document.documentElement.lang,allocationRemoved:!document.querySelector('.allocation')};
    document.getElementById('refresh').click();await new Promise(r=>setTimeout(r,700));

@@ -1,5 +1,5 @@
 (async()=>{
- setView('services');
+ setView('services');selectServiceTab('assets');
  if(!document.getElementById('cancelDriveLogin'))throw new Error('缺少取消本次授权按钮');
  for(let i=0;i<100&&(busy||servicePollBusy);i++)await new Promise(r=>setTimeout(r,20));
  await beginDriveAuth();const first=driveAuthID;

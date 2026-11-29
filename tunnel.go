@@ -201,10 +201,13 @@ func (m *serviceManager) upgradeTunnelSupervisor(p runtimeProxy, r *ServiceRecor
 		return e
 	}
 	for _, item := range [][2]string{
-		{"supervisor.py", "templates/toybox_supervisor.py"},
+		{"supervisor.py", serviceSupervisorTemplate(r.ServiceType)},
 		{"studio_progress.py", "templates/studio_progress.py"},
 	} {
-		tplBytes, _ := templates.ReadFile(item[1])
+		tplBytes, e := templates.ReadFile(item[1])
+		if e != nil {
+			return errors.New("已停止旧监督进程，但读取模板 " + item[1] + " 失败（请点击“在原实例继续部署”）：" + e.Error())
+		}
 		if e := putRemote(p, r.RemoteRoot, item[0], tplBytes); e != nil {
 			return errors.New("已停止旧监督进程，但上传 " + item[0] + " 失败（请点击“在原实例继续部署”）：" + e.Error())
 		}
@@ -213,8 +216,12 @@ func (m *serviceManager) upgradeTunnelSupervisor(p runtimeProxy, r *ServiceRecor
 	if e := putRemote(p, r.RemoteRoot, "tunnel.json", b); e != nil {
 		return errors.New("已停止旧监督进程，但上传 tunnel.json 失败（请点击“在原实例继续部署”）：" + e.Error())
 	}
-	quoted, _ := json.Marshal("/" + strings.TrimPrefix(r.RemoteRoot, "/"))
-	launchCode := "import pathlib,subprocess,sys\np=pathlib.Path(" + string(quoted) + ")\nsubprocess.Popen([sys.executable,'-u',str(p/'supervisor.py')],cwd=p,stdout=open(p/'deployment.log','a'),stderr=subprocess.STDOUT,start_new_session=True)\n"
+	dir, e := remoteServiceDir(r.ID)
+	if e != nil {
+		return errors.New("已停止旧监督进程，但无法定位远端部署目录（请点击“在原实例继续部署”）：" + e.Error())
+	}
+	quoted, _ := json.Marshal(dir)
+	launchCode := "import pathlib,subprocess,sys\np=pathlib.Path(" + string(quoted) + ")\nwith open(p/'deployment.log','a') as log_fp:\n    subprocess.Popen([sys.executable,'-u',str(p/'supervisor.py')],cwd=p,stdout=log_fp,stderr=subprocess.STDOUT,start_new_session=True)\n"
 	if e := executeOwned(p, launchCode); e != nil {
 		return errors.New("已上传新隧道配置，但启动新监督进程失败（请点击“在原实例继续部署”）：" + e.Error())
 	}
@@ -256,7 +263,9 @@ func (m *serviceManager) deployTunnelSupervisorOnly(r *ServiceRecord) (err error
 		return m.fail(*r, e)
 	}
 	_ = ensureKeepAlive(p, r.RemoteRoot)
-	r.State = "online"
+	if owner.Stage == "online" || owner.Stage == "starting" {
+		r.State = owner.Stage
+	}
 	r.RemoteOutdated = false
 	r.URL = ""
 	r.StartupError = ""

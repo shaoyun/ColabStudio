@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,8 +58,22 @@ func loadDriveGrant() (driveGrant, error) {
 	return d, nil
 }
 func persistDrive(d driveGrant) error { b, _ := json.Marshal(d); return store.Set("drive-grant", b) }
+var driveRefreshMu sync.Mutex
+
 func driveAccess(_ string) (string, error) {
 	d, e := loadDriveGrant()
+	if e == nil && d.Rclone != "" {
+		return rcloneAccess(d.Rclone)
+	}
+	if e != nil || d.Refresh == "" {
+		return "", errors.New("请先连接 Google Drive 以保存文件")
+	}
+	if time.Now().Before(d.Token.Until.Add(-time.Minute)) {
+		return d.Token.Access, nil
+	}
+	driveRefreshMu.Lock()
+	defer driveRefreshMu.Unlock()
+	d, e = loadDriveGrant()
 	if e == nil && d.Rclone != "" {
 		return rcloneAccess(d.Rclone)
 	}
@@ -532,7 +547,10 @@ func backupDrive(s *Studio, r ServiceRecord, b remoteBackup) (string, string, er
 	if e = downloadRuntime(p, r.RemoteRoot+"/"+b.File, f); e != nil {
 		return "", folder, e
 	}
-	st, _ := f.Stat()
+	st, err := f.Stat()
+	if err != nil {
+		return "", folder, err
+	}
 	if st.Size() != b.Size {
 		return "", folder, errors.New("备份下载大小不匹配，未释放实例")
 	}
@@ -775,18 +793,37 @@ var rcloneDriveConf = func() string {
 	return filepath.Join(h, ".config/easycolab/drive_rclone.conf")
 }
 
+var rcloneRemoteName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+var allowedRcloneDriveKeys = map[string]bool{
+	"type":           true,
+	"scope":          true,
+	"token":          true,
+	"team_drive":     true,
+	"root_folder_id": true,
+	"client_id":      true,
+	"client_secret":  true,
+}
+
 func parseRcloneDriveConf(b []byte) (name, access string, until time.Time, err error) {
 	kv, sections := map[string]string{}, 0
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			sections++
 			name = line[1 : len(line)-1]
 		} else if k, v, ok := strings.Cut(line, "="); ok {
-			kv[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			key := strings.TrimSpace(k)
+			if !allowedRcloneDriveKeys[key] {
+				return "", "", until, errors.New("rclone 配置包含不允许的字段: " + key)
+			}
+			kv[key] = strings.TrimSpace(v)
 		}
 	}
-	if sections != 1 || !driveID.MatchString(name) || kv["type"] != "drive" || kv["scope"] != "drive.file" {
+	if sections != 1 || !rcloneRemoteName.MatchString(name) || kv["type"] != "drive" || kv["scope"] != "drive.file" {
 		return "", "", until, errors.New("EasyColab Drive 授权须为单个 drive.file 权限的 rclone 配置")
 	}
 	var t struct {
@@ -824,14 +861,28 @@ var rcloneRefresh = func(path, name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	// Any authenticated call makes rclone refresh and write back the token.
-	if exec.CommandContext(ctx, bin, "--config", path, "about", name+":").Run() != nil {
+	if !rcloneRemoteName.MatchString(name) {
+		return errors.New("rclone remote 名称无效")
+	}
+	if exec.CommandContext(ctx, bin, "--config", path, "about", "--", name+":").Run() != nil {
 		return errors.New("rclone 刷新 Drive 授权失败，请在 EasyColab 重新授权 Drive")
 	}
 	return nil
 }
 
+var rcloneRefreshMu sync.Mutex
+
 func rcloneAccess(path string) (string, error) {
 	name, access, until, e := readRcloneDrive(path)
+	if e != nil {
+		return "", e
+	}
+	if access != "" && time.Now().Before(until.Add(-5*time.Minute)) {
+		return access, nil
+	}
+	rcloneRefreshMu.Lock()
+	defer rcloneRefreshMu.Unlock()
+	name, access, until, e = readRcloneDrive(path)
 	if e != nil {
 		return "", e
 	}

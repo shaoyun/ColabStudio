@@ -3,7 +3,7 @@ const resourceTargets=new Map();
 const diskHistories=new Map();
 let resourceCall=call;
 let resourceTimer=null,resourcePolling=false,resourceEpoch=0,resourceDelay=15000;
-function clearResourceMonitoring(){resourceEpoch++;clearTimeout(resourceTimer);resourceTargets.clear();diskHistories.clear();$('serviceResourcePanel')?.replaceChildren();}
+function clearResourceMonitoring(){resourceEpoch++;clearTimeout(resourceTimer);resourceTargets.clear();diskHistories.clear();const host=$('serviceResourcePanel');if(host){host.replaceChildren();delete host.dataset.runtime}}
 function chartPaths(samples,key,now){
  const paths=[];let path='',last=0;
  for(const s of samples){const value=s[key];if(!numeric(s.time)||s.time<now-900||s.time>now+10)continue;

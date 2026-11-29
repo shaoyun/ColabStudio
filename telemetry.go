@@ -70,7 +70,7 @@ func (s *Studio) ResourceHistory(name string) (ResourceHistory, error) {
 	}
 	defer m.op.Unlock()
 	r := m.get()
-	if r.Runtime != name || r.ID == "" || r.Binding == "" {
+	if !sameRuntimeName(r.Runtime, name) || r.ID == "" || r.Binding == "" {
 		h.Message = "此实例未由本应用管理；显示只读资源，CPU 曲线暂不可用。"
 		return h, nil
 	}
@@ -116,7 +116,10 @@ func (s *Studio) ResourceHistory(name string) (ResourceHistory, error) {
 	m.metricsAttempt = time.Now()
 	m.metricsRuntime = name
 	m.mu.Unlock()
-	source, _ := templates.ReadFile("templates/studio_metrics.py")
+	source, err := templates.ReadFile("templates/studio_metrics.py")
+	if err != nil {
+		return h, err
+	}
 	payload, _ := json.Marshal(base64.StdEncoding.EncodeToString(source))
 	owner, _ := json.Marshal(r.ID)
 	binding, _ := json.Marshal(r.Binding)

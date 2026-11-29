@@ -9,7 +9,7 @@
     .web-side-tools {
       margin-top: auto;
       padding: 10px 12px 14px;
-      border-top: 1px solid rgba(128, 128, 128, 0.2);
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
@@ -18,6 +18,13 @@
       flex: 1 1 auto;
       font-size: 12px;
       padding: 6px 10px;
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.16);
+      color: var(--aside-ink);
+    }
+    .web-side-tools button:not(:disabled):hover {
+      background: rgba(255, 255, 255, 0.15);
+      border-color: rgba(255, 255, 255, 0.28);
     }
     dialog.web-dialog {
       max-width: 520px;
@@ -52,7 +59,7 @@
       margin: 6px 0 12px;
     }
     .web-dialog-error {
-      color: #dc2626;
+      color: var(--danger, #dc2626);
       font-size: 12px;
       min-height: 18px;
       margin-bottom: 8px;
@@ -75,6 +82,8 @@
   document.head.appendChild(styleEl);
 
   let unlockPromise = null;
+  let sessionChecked = false;
+  let sessionCheckPromise = null;
 
   function ensureAuthDialog() {
     let dlg = document.getElementById('webAuthDialog');
@@ -113,6 +122,7 @@
 
       errBox.textContent = '';
       input.value = '';
+      submitBtn.disabled = false;
       if (!dlg.open) dlg.showModal();
       setTimeout(() => input.focus(), 20);
 
@@ -142,6 +152,7 @@
               return;
             }
             input.value = '';
+            sessionChecked = true;
             dlg.close();
             resolve();
           } catch (err) {
@@ -157,7 +168,28 @@
     return unlockPromise;
   }
 
+  async function ensureSession() {
+    if (sessionChecked) return;
+    if (!sessionCheckPromise) {
+      sessionCheckPromise = (async () => {
+        try {
+          const res = await fetch('/api/auth/session', { credentials: 'same-origin' });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data && data.authenticated) {
+            sessionChecked = true;
+            return;
+          }
+        } catch (_) {}
+        await requestTokenUnlock();
+      })().finally(() => {
+        sessionCheckPromise = null;
+      });
+    }
+    await sessionCheckPromise;
+  }
+
   async function rawCall(method, ...args) {
+    await ensureSession();
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await fetch('/api/rpc/' + encodeURIComponent(method), {
         method: 'POST',
@@ -169,6 +201,7 @@
         body: JSON.stringify({ args }),
       });
       if (res.status === 401) {
+        sessionChecked = false;
         await requestTokenUnlock();
         continue;
       }
@@ -276,14 +309,60 @@
       }
       document.getElementById('webChoiceTitle').textContent = title;
       document.getElementById('webChoiceMsg').textContent = message;
-      document.getElementById('webChoiceOk').textContent = primaryLabel || '选择文件';
+      const cancelBtn = document.getElementById('webChoiceCancel');
+      const okBtn = document.getElementById('webChoiceOk');
+      cancelBtn.disabled = false;
+      okBtn.disabled = false;
+      okBtn.textContent = primaryLabel || '选择文件';
       const finish = (v) => {
         if (dlg.open) dlg.close();
         resolve(v);
       };
-      document.getElementById('webChoiceCancel').onclick = () => finish(false);
-      document.getElementById('webChoiceOk').onclick = () => finish(true);
+      cancelBtn.onclick = () => finish(false);
+      okBtn.onclick = () => finish(true);
       dlg.oncancel = () => finish(false);
+      dlg.showModal();
+    });
+  }
+
+  function askWebChoiceAndPickFile(title, message, primaryLabel, accept) {
+    return new Promise((resolve) => {
+      let dlg = document.getElementById('webChoiceDialog');
+      if (!dlg) {
+        dlg = document.createElement('dialog');
+        dlg.id = 'webChoiceDialog';
+        dlg.className = 'web-dialog';
+        dlg.innerHTML = `
+          <h2 id="webChoiceTitle"></h2>
+          <p id="webChoiceMsg"></p>
+          <div class="actions">
+            <button type="button" id="webChoiceCancel">取消</button>
+            <button type="button" class="primary" id="webChoiceOk"></button>
+          </div>
+        `;
+        document.body.appendChild(dlg);
+      }
+      document.getElementById('webChoiceTitle').textContent = title;
+      document.getElementById('webChoiceMsg').textContent = message;
+      const cancelBtn = document.getElementById('webChoiceCancel');
+      const okBtn = document.getElementById('webChoiceOk');
+      cancelBtn.disabled = false;
+      okBtn.disabled = false;
+      okBtn.textContent = primaryLabel || '选择文件';
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        if (dlg.open) dlg.close();
+        resolve(val);
+      };
+      cancelBtn.onclick = () => finish({ confirmed: false, text: null });
+      dlg.oncancel = () => finish({ confirmed: false, text: null });
+      okBtn.onclick = () => {
+        const filePromise = pickLocalFileText(accept);
+        if (dlg.open) dlg.close();
+        filePromise.then((text) => finish({ confirmed: true, text }));
+      };
       dlg.showModal();
     });
   }
@@ -325,7 +404,7 @@
         dlg.className = 'web-dialog';
         dlg.innerHTML = `
           <h2>自建 OAuth Client 远程授权</h2>
-          <p>请在新打开的标签页中登录 Google 账号。授权后浏览器会跳转到 <code>http://127.0.0.1:53682/oauth2callback?code=...</code>（远端访问页面提示“无法访问此网站”属正常现象）。请完整复制地址栏 URL 并粘贴到下方：</p>
+          <p>请在新打开的标签页中登录 Google 账号。授权后浏览器会跳转到 <code>http://127.0.0.1:53682/callback?code=...</code>（远端访问页面提示“无法访问此网站”属正常现象）。请完整复制地址栏 URL 并粘贴到下方：</p>
           <div class="web-oauth-link-box"><a id="webOAuthOpenLink" href="#" target="_blank" rel="noopener noreferrer">重新打开 Google 授权页面</a></div>
           <form id="webOAuthForm">
             <input id="webOAuthCallbackInput" type="text" autocomplete="off" placeholder="粘贴完整回调 URL（或授权码）" required>
@@ -348,6 +427,8 @@
       link.href = authURL;
       input.value = '';
       errBox.textContent = '';
+      cancelBtn.disabled = false;
+      submitBtn.disabled = false;
       dlg.showModal();
 
       let done = false;
@@ -408,6 +489,10 @@
           await copyTextToBrowser(base);
           return;
         }
+        case 'Studio.CopyText': {
+          await copyTextToBrowser(args[0]);
+          return;
+        }
         case 'Studio.OpenToybox': {
           const url = await rawCall('OpenToyboxURL');
           openExternalURL(url, 'Toybox');
@@ -431,11 +516,16 @@
         case 'Studio.ImportEasyColabConfig': {
           const found = await rawCall('TryImportLocalEasyColabConfig');
           if (found) return;
-          const text = await pickLocalFileText('.json,application/json');
-          if (!text) {
+          const res = await askWebChoiceAndPickFile(
+            '导入 EasyColab / Colab CLI 配置？',
+            '服务器本机未找到 ~/.colab-cli-oauth-config.json，是否从当前电脑选择 oauth_config.json 上传？',
+            '选择 oauth_config.json',
+            '.json,application/json'
+          );
+          if (!res.confirmed || !res.text) {
             throw new Error('已取消导入；可上传 EasyColab / Colab CLI 的 oauth_config.json');
           }
-          await rawCall('ImportEasyColabConfigJSON', text);
+          await rawCall('ImportEasyColabConfigJSON', res.text);
           return;
         }
         case 'Studio.ReuseExistingLogin': {
@@ -444,22 +534,26 @@
           } catch (err) {
             const msg = String(err && err.message ? err.message : err);
             if (!/未找到|不存在|不支持|钥匙串/.test(msg)) throw err;
-            const upload = await askWebChoice(
+            const res = await askWebChoiceAndPickFile(
               '上传本地 Colab 凭据 JSON？',
               '服务器本机未找到可直接复用的登录凭据（' + msg + '）。您也可以从当前电脑选择 EasyColab / Colab CLI 导出的凭据 JSON 文件上传使用。',
-              '选择凭据文件'
+              '选择凭据文件',
+              '.json,application/json'
             );
-            if (!upload) throw err;
-            const text = await pickLocalFileText('.json,application/json');
-            if (!text) throw err;
-            await rawCall('ImportExistingCredentialJSON', text);
+            if (!res.confirmed || !res.text) throw err;
+            await rawCall('ImportExistingCredentialJSON', res.text);
             return;
           }
         }
         case 'Studio.ImportDriveClient': {
-          const text = await pickLocalFileText('.json,application/json');
-          if (!text) throw new Error('已取消导入 Drive 配置');
-          await rawCall('ImportDriveClientJSON', text);
+          const res = await askWebChoiceAndPickFile(
+            '导入独立 Drive Client JSON？',
+            '请从当前电脑选择 Google Cloud Console 下载的 Desktop app OAuth client JSON 文件。',
+            '选择 Client JSON',
+            '.json,application/json'
+          );
+          if (!res.confirmed || !res.text) throw new Error('已取消导入 Drive 配置');
+          await rawCall('ImportDriveClientJSON', res.text);
           return;
         }
         case 'Studio.UseEasyColabDrive': {
@@ -468,15 +562,14 @@
           } catch (err) {
             const msg = String(err && err.message ? err.message : err);
             if (!msg.includes('未找到')) throw err;
-            const upload = await askWebChoice(
+            const res = await askWebChoiceAndPickFile(
               '上传 EasyColab Drive 配置？',
               '服务器未找到 ~/.config/easycolab/drive_rclone.conf。是否从当前电脑上传 drive_rclone.conf？',
-              '上传 drive_rclone.conf'
+              '上传 drive_rclone.conf',
+              '.conf,text/plain'
             );
-            if (!upload) throw err;
-            const text = await pickLocalFileText('.conf,text/plain');
-            if (!text) throw err;
-            await rawCall('ImportRcloneDriveConf', text);
+            if (!res.confirmed || !res.text) throw err;
+            await rawCall('ImportRcloneDriveConf', res.text);
             return;
           }
         }
@@ -553,18 +646,26 @@
       '# 1. 查看 CU 算力消耗与剩余估算',
       `curl -fsS -H "Authorization: Bearer YOUR_TOKEN" "${base}/api/v1/cu"`,
       '',
-      '# 2. 一键开启 Toybox（支持 accelerator、wait:true）',
-      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"accelerator":"L4"}' "${base}/api/v1/toybox/start"`,
+      '# 2. 一键开启托管服务（支持 serviceType: toybox|glm53|qwen38|inkling2|whisper|upscaler、accelerator、variant、contextLength、wait:true）',
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"glm53","accelerator":"G4","variant":"2.51","contextLength":131072}' "${base}/api/v1/service/start"`,
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"qwen38","accelerator":"L4","variant":"gguf","contextLength":131072}' "${base}/api/v1/service/start"`,
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"inkling2","accelerator":"A100","variant":"sq20","contextLength":65536}' "${base}/api/v1/service/start"`,
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"whisper","accelerator":"T4","variant":"large-v3-turbo"}' "${base}/api/v1/service/start"`,
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"upscaler","accelerator":"L4","variant":"x4v3"}' "${base}/api/v1/service/start"`,
       '',
-      '# 3. 一键安全保存并停止释放 Toybox（传 force:true 可跳过备份强制释放）',
-      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"force":false}' "${base}/api/v1/toybox/stop"`,
+      '# 3. 配置抢卡排队策略与可选费用保险丝（空闲/最长运行时长开关默认关闭，保持常驻保活）',
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"preset":"l4_a100_g4","maxRounds":3,"intervalSec":30}' "${base}/api/v1/service/policy"`,
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"idleStopEnabled":true,"idleStopMinutes":30,"maxRuntimeEnabled":true,"maxRuntimeHours":6}' "${base}/api/v1/service/guard"`,
       '',
-      '# 4. 查看运行实例与一键释放指定或全部非托管实例',
+      '# 4. 一键安全停止并释放服务（传 force:true 可跳过备份强制释放）',
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"force":false}' "${base}/api/v1/service/stop"`,
+      '',
+      '# 5. 查看运行实例与一键释放指定或全部非托管实例',
       `curl -fsS -H "Authorization: Bearer YOUR_TOKEN" "${base}/api/v1/runtimes"`,
       `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"all":true}' "${base}/api/v1/runtimes/release"`,
       '',
-      '# 5. 获取已部署 Toybox 网页密码与 OpenAI API Token',
-      `curl -fsS -H "Authorization: Bearer YOUR_TOKEN" "${base}/api/v1/toybox/credentials"`,
+      '# 6. 获取服务网页密码、API Token、模型名以及 OpenAI / Anthropic 接口地址',
+      `curl -fsS -H "Authorization: Bearer YOUR_TOKEN" "${base}/api/v1/service/credentials"`,
     ].join('\n');
     dlg.showModal();
   }
@@ -593,6 +694,7 @@
       lockBtn.type = 'button';
       lockBtn.textContent = '锁定会话';
       lockBtn.onclick = async () => {
+        sessionChecked = false;
         await fetch('/api/auth/logout', {
           method: 'POST',
           credentials: 'same-origin',
@@ -611,6 +713,9 @@
       ['本应用 Keychain', '服务端加密凭据库'],
       ['macOS Keychain', '服务端加密凭据库'],
       ['Keychain', '服务端加密凭据库'],
+      ['关闭窗口后留在菜单栏；退出服务或服务器断网会暂停管理。App 每 30 秒维护连接', '退出服务或服务器断网会暂停管理。Web 服务每 30 秒维护连接'],
+      ['关闭窗口后留在菜单栏；', ''],
+      ['App 每 30 秒维护连接', '服务每 30 秒维护连接'],
       ['退出 App 或 Mac 睡眠、断网会暂停管理', '退出服务或服务器断网会暂停管理'],
       ['仅 App 在菜单栏运行且 Mac 可联网时执行', '仅 ColabStudio Web 服务运行且服务器可联网时执行'],
       ['Mac 持续开机', '服务器保持运行'],

@@ -125,6 +125,12 @@ func (s *Studio) readServiceSecret(busyMsg string, reader func(string) (string, 
 	if m.err != nil {
 		return "", m.err
 	}
+	if r := m.get(); r.ID != "" {
+		if _, e := m.identity(r); e != nil {
+			return "", e
+		}
+		return reader(r.ID)
+	}
 	if !m.op.TryLock() {
 		return "", errors.New(busyMsg)
 	}
@@ -145,7 +151,7 @@ func (s *Studio) CopyToyboxPassword() error {
 	if e != nil {
 		return e
 	}
-	platformWriteClipboard(p)
+	platformWriteSecretClipboard(p)
 	return nil
 }
 
@@ -160,7 +166,7 @@ func (s *Studio) CopyToyboxAPIToken() error {
 	if e != nil {
 		return e
 	}
-	platformWriteClipboard(t)
+	platformWriteSecretClipboard(t)
 	return nil
 }
 
@@ -184,6 +190,15 @@ func (s *Studio) CopyToyboxAPIBaseURL() error {
 		return e
 	}
 	platformWriteClipboard(base)
+	return nil
+}
+
+// CopyText copies non-secret text (such as Anthropic endpoint URLs or CLI snippets) to the clipboard.
+func (s *Studio) CopyText(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("没有可复制的内容")
+	}
+	platformWriteClipboard(text)
 	return nil
 }
 
@@ -251,7 +266,7 @@ func (s *Studio) ApplyToyboxLocalization(confirmed bool) error {
 func (s *Studio) applyToyboxWeb(confirmed, localization bool) error {
 	_ = localization
 	if !confirmed {
-		return errors.New("请确认在空闲时启用鉴权配置，必要时只重启 Toybox 网页进程")
+		return errors.New("请确认在空闲时启用鉴权配置，必要时只重启远程网关/网页进程")
 	}
 	m := s.services()
 	if m.err != nil {
@@ -332,32 +347,72 @@ func (s *Studio) RotateToyboxAPIToken(confirmed bool) error {
 	if e != nil {
 		return e
 	}
-	if e = store.Set("toybox-api-"+r.ID, []byte(nextToken)); e != nil {
+	if e = syncRemoteWebAccess(p, r, password, nextToken); e != nil {
 		return e
 	}
-	return syncRemoteWebAccess(p, r, password, nextToken)
+	return store.Set("toybox-api-"+r.ID, []byte(nextToken))
 }
 
 func syncRemoteWebAccess(p runtimeProxy, r ServiceRecord, password, token string) error {
+	dir, e := remoteServiceDir(r.ID)
+	if e != nil {
+		return e
+	}
 	cfg, e := makeWebAccessConfig(r.ID, password, token)
 	if e != nil {
 		return e
 	}
 	value, _ := json.Marshal(cfg)
-	for target, source := range webTemplateFiles {
-		data, _ := templates.ReadFile(source)
-		if e = putRemote(p, r.RemoteRoot, target, data); e != nil {
-			return e
+	st := normalizeServiceType(r.ServiceType)
+	tplFiles := webTemplateFiles
+	switch st {
+	case ServiceTypeToybox:
+		// uses default webTemplateFiles
+	case ServiceTypeWhisper:
+		tplFiles = map[string]string{
+			"toybox_auth.py":    "templates/toybox_auth.py",
+			"whisper_server.py": "templates/whisper_server.py",
+		}
+	case ServiceTypeUpscaler:
+		tplFiles = map[string]string{
+			"toybox_auth.py":     "templates/toybox_auth.py",
+			"upscaler_server.py": "templates/upscaler_server.py",
+		}
+	default:
+		tplFiles = map[string]string{
+			"toybox_auth.py": "templates/toybox_auth.py",
+			"llm_gateway.py": "templates/llm_gateway.py",
 		}
 	}
-	if e = putRemote(p, r.RemoteRoot, "web-auth.json", value); e != nil {
+	stagedNames := make([]string, 0, len(tplFiles)+1)
+	for target, source := range tplFiles {
+		data, err := templates.ReadFile(source)
+		if err != nil {
+			return fmt.Errorf("读取鉴权模板 %s 失败: %w", source, err)
+		}
+		if e = putRemote(p, r.RemoteRoot, target+".staging", data); e != nil {
+			return e
+		}
+		stagedNames = append(stagedNames, target)
+	}
+	if e = putRemote(p, r.RemoteRoot, "web-auth.json.staging", value); e != nil {
 		return e
 	}
-	path, _ := json.Marshal("/content/.colabstudio/" + r.ID)
+	stagedNames = append(stagedNames, "web-auth.json")
+	stagedJSON, _ := json.Marshal(stagedNames)
+	path, _ := json.Marshal(dir)
 	owner, _ := json.Marshal(r.ID)
 	binding, _ := json.Marshal(r.Binding)
+	isLLM := "False"
+	procName := "toybox"
+	if st != ServiceTypeToybox {
+		isLLM = "True"
+		procName = "gateway"
+	}
 	code := fmt.Sprintf(`import pathlib,json,urllib.request,fcntl,os,signal,time
 p=pathlib.Path(%s)
+is_llm=%s
+staged_names=%s
 c=json.loads((p/'deployment.json').read_text())
 assert c['id']==%s and c['binding']==%s,'owner mismatch'
 assert not (p/'draining').exists(),'shutdown in progress'
@@ -368,29 +423,43 @@ try:
   fcntl.flock(admission,fcntl.LOCK_EX)
   def get(port,path):
    with urllib.request.urlopen('http://127.0.0.1:'+str(port)+path,timeout=8) as resp:return json.load(resp)
-  q=get(8188,'/queue');jobs=get(8190,'/api/jobs');agents=get(8190,'/api/agent/runs')
-  assert isinstance(q.get('queue_running'),list) and isinstance(q.get('queue_pending'),list)
-  assert not q['queue_running'] and not q['queue_pending'],'queue busy'
-  assert all(j.get('status') in ('done','error','cancelled','stopped') for j in jobs),'jobs busy'
-  assert all(j.get('status') in ('done','error','cancelled','stopped') for j in agents),'agent busy'
-  entry=json.loads((p/'processes.json').read_text())['toybox'];pid=entry['pid']
+  if is_llm:
+   st=get(8190,'/_studio/status')
+   assert not st.get('busy') and int(st.get('active_requests') or 0)==0,'gateway busy'
+  else:
+   q=get(8188,'/queue');jobs=get(8190,'/api/jobs');agents=get(8190,'/api/agent/runs')
+   assert isinstance(q.get('queue_running'),list) and isinstance(q.get('queue_pending'),list)
+   assert not q['queue_running'] and not q['queue_pending'],'queue busy'
+   assert all(j.get('status') in ('done','error','cancelled','stopped') for j in jobs),'jobs busy'
+   assert all(j.get('status') in ('done','error','cancelled','stopped') for j in agents),'agent busy'
+  entry=json.loads((p/'processes.json').read_text())[%q];pid=entry['pid']
   stat=pathlib.Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()
   cmd=pathlib.Path('/proc/'+str(pid)+'/cmdline').read_bytes().hex()
   assert stat[19]==entry['signature']['start'] and cmd==entry['signature']['command'],'process changed'
+  for name in staged_names:
+   sp=p/(name+'.staging')
+   if sp.exists():
+    os.replace(sp,p/name)
   os.chmod(p/'web-auth.json',0o600)
   os.kill(pid,signal.SIGTERM)
+  probe_path='/_studio/status' if is_llm else '/api/config'
   for i in range(25):
    time.sleep(1)
    try:
-    get(8190,'/api/config')
+    get(8190,probe_path)
     status=json.loads((p/'auth-status.json').read_text())
     if status.get('revision')==json.loads((p/'web-auth.json').read_text())['revision'] and status.get('protected') and status.get('api_protected'):break
    except Exception:pass
   else:raise RuntimeError('web restart not confirmed')
 finally:
+ for name in staged_names:
+  (p/(name+'.staging')).unlink(missing_ok=True)
  frozen.unlink(missing_ok=True)
-`, string(path), string(owner), string(binding))
+`, string(path), isLLM, string(stagedJSON), string(owner), string(binding), procName)
 	if e = executeOwned(p, code); e != nil {
+		if st != ServiceTypeToybox {
+			return errors.New("鉴权配置未确认启用；服务可能变为忙碌或进程身份不明，请查看日志后重试。未重建机器或重启推理引擎")
+		}
 		return errors.New("鉴权配置未确认启用；任务可能变为忙碌或进程身份不明，请查看日志后重试。未重建机器或重启 ComfyUI")
 	}
 	return nil

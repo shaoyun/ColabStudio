@@ -103,8 +103,22 @@ func readProgressLog(p runtimeProxy, root, kind string) (string, error) {
 	}
 	return redactLog(string(b), append(tunnelRedactionSecrets(), p.Token)...), nil
 }
+func parseLLMModelLoad(text, modelName string) ModelLoadStatus {
+	out := ModelLoadStatus{Phase: "loading", Requested: modelName}
+	low := strings.ToLower(text)
+	if strings.Contains(low, "outofmemoryerror") || strings.Contains(low, "cuda out of memory") {
+		out.Phase = "error"
+		return out
+	}
+	if strings.Contains(low, "server is listening") || strings.Contains(low, "application startup complete") || strings.Contains(low, "uvicorn running") || strings.Contains(low, "ready on") || strings.Contains(low, "model loaded") || strings.Contains(low, "serving") {
+		out.Phase = "loaded"
+	}
+	return out
+}
+
 func (s *Studio) DeploymentProgress() (ServiceProgress, error) {
-	r := s.services().get()
+	r := normalizeRecord(s.services().get())
+	expectedVer := expectedServiceVersion(r.ServiceType)
 	result := ServiceProgress{Updated: time.Now(), Model: ModelLoadStatus{Phase: "on_demand"}}
 	if r.Runtime == "" || r.RemoteRoot == "" {
 		result.Message = "部署后显示下载与模型加载状态"
@@ -127,7 +141,7 @@ func (s *Studio) DeploymentProgress() (ServiceProgress, error) {
 	if !validRemoteVersion(owner.Version) {
 		return result, errors.New("远端服务版本标记无效，未读取进度")
 	}
-	result.Remote = readinessFromState(owner, time.Now(), r.TunnelURL)
+	result.Remote = readinessFromStateForVersion(owner, expectedVer, time.Now(), r.TunnelURL)
 	if result.Remote != nil && remoteTunnelNeedsUpgrade(r, owner) {
 		result.Remote.Outdated = true
 	}
@@ -168,17 +182,33 @@ func (s *Studio) DeploymentProgress() (ServiceProgress, error) {
 			result.WeightsEvidence = "installation"
 		}
 	}
-	if text, e := readProgressLog(p, r.RemoteRoot, "comfyui"); e == nil {
-		result.Model = parseModelLoad(text)
-	} else if e != errLogMissing {
-		result.Model.Phase = "unknown"
+	st := normalizeServiceType(r.ServiceType)
+	if st != ServiceTypeToybox {
+		modelLabel := serviceModelName(r)
+		logKind := "engine"
+		if st == ServiceTypeWhisper || st == ServiceTypeUpscaler {
+			logKind = "gateway"
+		}
+		if owner.Stage == "online" && owner.Health {
+			result.Model = ModelLoadStatus{Phase: "loaded", Requested: modelLabel}
+		} else if text, e := readProgressLog(p, r.RemoteRoot, logKind); e == nil {
+			result.Model = parseLLMModelLoad(text, modelLabel)
+		} else if owner.Stage == "starting" {
+			result.Model = ModelLoadStatus{Phase: "loading", Requested: modelLabel}
+		}
+	} else {
+		if text, e := readProgressLog(p, r.RemoteRoot, "comfyui"); e == nil {
+			result.Model = parseModelLoad(text)
+		} else if e != errLogMissing {
+			result.Model.Phase = "unknown"
+		}
 	}
 	if owner.Stage == "failed" {
 		result.Message = "部署失败；下方保留最后进度，请查看部署日志"
 	} else if time.Since(time.Unix(int64(owner.Heartbeat), 0)) > 90*time.Second {
 		result.Message = "远端心跳已过期，进度可能不是最新状态"
-	} else if result.Message == "" && owner.Version != toyboxVersion {
-		result.Message = "远端当前运行旧版本 " + shortVersion(owner.Version) + "，进度读取与备份停止均正常可用；任务空闲时可热升级至 " + shortVersion(toyboxVersion)
+	} else if result.Message == "" && owner.Version != expectedVer {
+		result.Message = "远端当前运行旧版本 " + shortVersion(owner.Version) + "，进度读取与停止均正常可用；任务空闲时可热升级至 " + shortVersion(expectedVer)
 	} else if result.Message == "" && remoteTunnelNeedsUpgrade(r, owner) {
 		result.Message = "当前实例运行旧版临时隧道监督进程；点击“热升级服务”即可不中断任务切换至已配置的固定域名"
 	}
@@ -189,6 +219,9 @@ func weightsVerified(p TransferProgress) bool {
 	return validateTransfer(&p) == nil && p.TotalFiles > 0 && p.VerifiedFiles == p.TotalFiles && p.TotalBytes > 0 && p.CompletedBytes == p.TotalBytes
 }
 func readinessFromState(r remoteState, now time.Time, customURL ...string) *RemoteReadiness {
+	return readinessFromStateForVersion(r, toyboxVersion, now, customURL...)
+}
+func readinessFromStateForVersion(r remoteState, expectedVersion string, now time.Time, customURL ...string) *RemoteReadiness {
 	age := float64(now.Unix()) - r.Heartbeat
 	out := &RemoteReadiness{
 		Stage:     r.Stage,
@@ -196,7 +229,7 @@ func readinessFromState(r remoteState, now time.Time, customURL ...string) *Remo
 		Fresh:     r.Heartbeat > 0 && age >= -10 && age <= 90,
 		Heartbeat: r.Heartbeat,
 		Version:   r.Version,
-		Outdated:  validRemoteVersion(r.Version) && r.Version != toyboxVersion,
+		Outdated:  validRemoteVersion(r.Version) && r.Version != expectedVersion,
 	}
 	var custom string
 	if len(customURL) > 0 {

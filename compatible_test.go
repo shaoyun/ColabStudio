@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestServiceDisabledFallsBackToAssignments(t *testing.T) {
@@ -107,5 +108,45 @@ func TestCompatibleReleaseRequiresServerChallenge(t *testing.T) {
 				t.Fatal("release handshake failed", e)
 			}
 		})
+	}
+}
+
+func TestReleaseAssignmentWaitsUntilEndpointDisappears(t *testing.T) {
+	oldWait, oldPoll := unassignQuotaWait, unassignQuotaPoll
+	unassignQuotaWait = 200 * time.Millisecond
+	unassignQuotaPoll = 5 * time.Millisecond
+	t.Cleanup(func() {
+		unassignQuotaWait = oldWait
+		unassignQuotaPoll = oldPoll
+	})
+
+	listCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && strings.Contains(r.URL.Path, "unassign/"):
+			_ = json.NewEncoder(w).Encode(map[string]string{"token": "xsrf-rel"})
+		case r.Method == "POST" && strings.Contains(r.URL.Path, "unassign/"):
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == "GET" && strings.Contains(r.URL.Path, "assignments"):
+			listCalls++
+			if listCalls < 3 {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"assignments": []map[string]any{{"endpoint": "vm-release-wait"}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"assignments": []any{}})
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	if e := releaseAssignment(srv.Client(), srv.URL+"/", "tok", "vm-release-wait"); e != nil {
+		t.Fatalf("releaseAssignment failed: %v", e)
+	}
+	if listCalls != 3 {
+		t.Fatalf("expected 3 assignments polls until gone, got %d", listCalls)
 	}
 }

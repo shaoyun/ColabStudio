@@ -87,4 +87,47 @@ func TestAssignmentVariantAcceptsBothWireFormats(t *testing.T) {
 			t.Fatal("lost variant/accelerator")
 		}
 	}
+	for _, tc := range []struct {
+		raw         string
+		wantVariant int
+		wantOutcome string
+	}{
+		{`{"token":"challenge","variant":"VARIANT_GPU","acc":"L4","outcome":"QUOTA_EXCEEDED"}`, 1, "QUOTA_EXCEEDED"},
+		{`{"token":"challenge","variant":"","accelerator":"A100"}`, 0, ""},
+		{`{"token":"challenge","variant":"VARIANT_UNSPECIFIED","outcome":4}`, 0, "outcome=4"},
+	} {
+		var a assignResponse
+		if e := json.Unmarshal([]byte(tc.raw), &a); e != nil {
+			t.Fatalf("unmarshal %s failed: %v", tc.raw, e)
+		}
+		if a.Variant != tc.wantVariant || a.Outcome != tc.wantOutcome {
+			t.Fatalf("for %s got variant=%d outcome=%q, want %d %q", tc.raw, a.Variant, a.Outcome, tc.wantVariant, tc.wantOutcome)
+		}
+	}
+}
+
+func TestCandidateAssignShapesAndURL(t *testing.T) {
+	cases := map[string][]string{
+		"L4":   {""},
+		"A100": {"hm", ""},
+		"G4":   {"", "hm"},
+		"H100": {"", "hm"},
+	}
+	for gpu, want := range cases {
+		got := candidateAssignShapes(gpu)
+		if len(got) != len(want) {
+			t.Fatalf("candidateAssignShapes(%s) = %v, want %v", gpu, got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("candidateAssignShapes(%s)[%d] = %q, want %q", gpu, i, got[i], want[i])
+			}
+		}
+	}
+	if u := assignPathWithShape("nb1", "A100", "hm"); !strings.Contains(u, "shape=hm") {
+		t.Fatalf("expected shape=hm in %q", u)
+	}
+	if u := assignPathWithShape("nb1", "L4", ""); strings.Contains(u, "shape=") {
+		t.Fatalf("unexpected shape param in %q", u)
+	}
 }

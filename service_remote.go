@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-//go:embed templates/*
+//go:embed templates/*.py templates/*.json
 var templates embed.FS
 
 // toyboxVersion 标识部署来源：fork shaoyun/minimax-h3-colab（基线 44708d4 + 中文化 + UI 调整 + 浅色界面与新 Logo + 按需无损显存优化）。
@@ -36,17 +36,18 @@ func shortVersion(v string) string {
 }
 
 type remoteState struct {
-	Owner      string        `json:"owner"`
-	Binding    string        `json:"binding"`
-	Version    string        `json:"version"`
-	Stage      string        `json:"stage"`
-	Message    string        `json:"message"`
-	Busy       bool          `json:"busy"`
-	Health     bool          `json:"health"`
-	URL        string        `json:"url"`
-	TunnelMode string        `json:"tunnel_mode,omitempty"`
-	Heartbeat  float64       `json:"heartbeat"`
-	Backup     *remoteBackup `json:"backup"`
+	Owner       string        `json:"owner"`
+	Binding     string        `json:"binding"`
+	Version     string        `json:"version"`
+	ServiceType string        `json:"service_type,omitempty"`
+	Stage       string        `json:"stage"`
+	Message     string        `json:"message"`
+	Busy        bool          `json:"busy"`
+	Health      bool          `json:"health"`
+	URL         string        `json:"url"`
+	TunnelMode  string        `json:"tunnel_mode,omitempty"`
+	Heartbeat   float64       `json:"heartbeat"`
+	Backup      *remoteBackup `json:"backup"`
 }
 type remoteBackup struct {
 	File  string `json:"file"`
@@ -154,12 +155,23 @@ func remoteJSON(p runtimeProxy, root, name string, out any) error {
 	}
 	return nil
 }
+func remoteServiceDir(id string) (string, error) {
+	if !kernelID.MatchString(id) {
+		return "", errors.New("服务标识格式无效")
+	}
+	return "/content/.colabstudio/" + id, nil
+}
+
 func stopRemoteSupervisor(p runtimeProxy, r ServiceRecord) error {
 	return stopRemoteSupervisorWithOptions(p, r, false)
 }
 
 func stopRemoteSupervisorWithOptions(p runtimeProxy, r ServiceRecord, allowBusy bool) error {
-	path, _ := json.Marshal("/content/.colabstudio/" + r.ID)
+	dir, err := remoteServiceDir(r.ID)
+	if err != nil {
+		return err
+	}
+	path, _ := json.Marshal(dir)
 	owner, _ := json.Marshal(r.ID)
 	binding, _ := json.Marshal(r.Binding)
 	allowLiteral := "False"
@@ -188,21 +200,30 @@ def _stop_supervisor():
             def get(port,path):
                 with urllib.request.urlopen('http://127.0.0.1:'+str(port)+path,timeout=8) as resp:
                     return json.load(resp)
-            try:
-                q=get(8188,'/queue')
-                assert isinstance(q.get('queue_running'),list) and isinstance(q.get('queue_pending'),list)
-                assert not q['queue_running'] and not q['queue_pending'],'queue busy'
-            except urllib.error.URLError as e:
-                if not isinstance(getattr(e,'reason',None),ConnectionRefusedError):
-                    raise
-            try:
-                jobs=get(8190,'/api/jobs');agents=get(8190,'/api/agent/runs')
-                assert isinstance(jobs,list) and isinstance(agents,list)
-                assert all(j.get('status') in ('done','error','cancelled','stopped') for j in jobs),'jobs busy'
-                assert all(a.get('status') in ('done','error','cancelled','stopped') for a in agents),'agent busy'
-            except urllib.error.URLError as e:
-                if not isinstance(getattr(e,'reason',None),ConnectionRefusedError):
-                    raise
+            svc_type=(json.loads(dep.read_text()).get('service_type') if dep.exists() else '') or st.get('service_type') or 'toybox'
+            if svc_type!='toybox':
+                try:
+                    gw=get(8190,'/_studio/status')
+                    assert int(gw.get('active_requests') or 0)==0,'gateway busy'
+                except urllib.error.URLError as e:
+                    if not isinstance(getattr(e,'reason',None),ConnectionRefusedError):
+                        raise
+            else:
+                try:
+                    q=get(8188,'/queue')
+                    assert isinstance(q.get('queue_running'),list) and isinstance(q.get('queue_pending'),list)
+                    assert not q['queue_running'] and not q['queue_pending'],'queue busy'
+                except urllib.error.URLError as e:
+                    if not isinstance(getattr(e,'reason',None),ConnectionRefusedError):
+                        raise
+                try:
+                    jobs=get(8190,'/api/jobs');agents=get(8190,'/api/agent/runs')
+                    assert isinstance(jobs,list) and isinstance(agents,list)
+                    assert all(j.get('status') in ('done','error','cancelled','stopped') for j in jobs),'jobs busy'
+                    assert all(a.get('status') in ('done','error','cancelled','stopped') for a in agents),'agent busy'
+                except urllib.error.URLError as e:
+                    if not isinstance(getattr(e,'reason',None),ConnectionRefusedError):
+                        raise
     stop_nonce=%s
     cmd_file=p/'command.json'
     tmp=cmd_file.with_suffix('.tmp')
@@ -363,18 +384,24 @@ func (m *serviceManager) deploy(r *ServiceRecord) (err error) {
 	if e = m.startStep(r, "uploading", "上传固定版本的部署脚本与配置"); e != nil {
 		return e
 	}
-	cfg, _ := json.Marshal(map[string]string{"id": r.ID, "binding": r.Binding, "email": r.Account, "managed_by": "ColabStudio"})
-	files := map[string]string{
-		"supervisor.py":      "templates/toybox_supervisor.py",
-		"lock.json":          "templates/toybox-lock.json",
-		"download.py":        "templates/toybox_download.py",
-		"studio_progress.py": "templates/studio_progress.py",
-	}
-	for name, source := range webTemplateFiles {
-		files[name] = source
-	}
+	*r = normalizeRecord(*r)
+	cfg, _ := json.Marshal(map[string]any{
+		"id":             r.ID,
+		"binding":        r.Binding,
+		"email":          r.Account,
+		"managed_by":     "ColabStudio",
+		"service_type":   r.ServiceType,
+		"accelerator":    r.Accelerator,
+		"variant":        r.Variant,
+		"context_length": r.ContextLength,
+		"model_name":     serviceModelName(*r),
+	})
+	files := serviceDeployFiles(r.ServiceType)
 	for name, source := range files {
-		b, _ := templates.ReadFile(source)
+		b, e := templates.ReadFile(source)
+		if e != nil {
+			return m.fail(*r, fmt.Errorf("读取部署模板 %s 失败: %w", source, e))
+		}
 		if e = putRemote(p, root, name, b); e != nil {
 			return m.fail(*r, e)
 		}
@@ -422,7 +449,7 @@ func (m *serviceManager) deploy(r *ServiceRecord) (err error) {
 
 	var existingData any
 	hasData := proxyRequest(httpClient, p, "GET", "api/contents/"+root+"/data", nil, &existingData) == nil
-	if r.Archive != "" && !hasData {
+	if serviceRequiresDrive(r.ServiceType) && r.Archive != "" && !hasData {
 		if e = m.startStep(r, "restoring", "正在从 Drive 恢复上次作品"); e != nil {
 			return e
 		}
@@ -442,8 +469,11 @@ func (m *serviceManager) deploy(r *ServiceRecord) (err error) {
 	r.RemoteOutdated = false
 	if m.ka != nil {
 		m.ka.syncRoot(p, r.Runtime, root)
+		_, e = m.ka.resolveKeepAliveKernel(p, r.Runtime, root, false)
+	} else {
+		e = ensureKeepAlive(p, root)
 	}
-	if e = ensureKeepAlive(p, root); e != nil {
+	if e != nil {
 		r.StartupLog = boundedStartupLog(r.StartupLog, "云端保活暂未启动，App 在线时会自动重试")
 	}
 	if m.ka != nil {
@@ -451,7 +481,7 @@ func (m *serviceManager) deploy(r *ServiceRecord) (err error) {
 	}
 	doneMsg := "远端安装进程已提交；等待环境检查、下载与实时日志，尚未确认网页就绪"
 	if hasData || priorExists {
-		doneMsg = "远端热升级已提交；正在更新固定版本并平滑重启网页进程（保留已下载模型与引擎）"
+		doneMsg = "远端热升级已提交；正在更新固定版本并平滑重启服务（保留已下载模型与引擎）"
 	}
 	return m.startStep(r, "done", doneMsg)
 }
@@ -493,6 +523,10 @@ func (m *serviceManager) inspect(r *ServiceRecord) error {
 		}
 		r.State = "allocated"
 		r.Heartbeat = time.Now()
+		if r.AllocatedAt.IsZero() {
+			r.AllocatedAt = r.Heartbeat
+			r.LastActiveAt = r.Heartbeat
+		}
 		r.Message = "机器已唤醒，尚未部署服务；机器正在计费，可部署并启动或释放机器"
 		return nil
 	}
@@ -503,22 +537,34 @@ func (m *serviceManager) inspect(r *ServiceRecord) error {
 	r.State = v.Stage
 	r.RemoteVersion = v.Version
 	r.Heartbeat = time.Unix(int64(v.Heartbeat), 0)
-	r.Message = map[string]string{"installing": "正在安装并校验模型，请查看部署日志", "starting": "正在启动服务", "online": "服务在线；网页访问需验证当前账号邮箱", "failed": "部署失败；实例可能仍在计费，请查看日志", "draining": "正在等待任务完成", "backing_up": "正在打包作品", "backup_ready": "正在等待 Drive 保存校验"}[v.Stage]
+	if r.AllocatedAt.IsZero() {
+		r.AllocatedAt = time.Now()
+		r.LastActiveAt = r.AllocatedAt
+	}
+	if v.Busy || v.Stage == "installing" || v.Stage == "starting" {
+		r.LastActiveAt = time.Now()
+	}
+	expectedVer := expectedServiceVersion(r.ServiceType)
+	onlineMsg := "服务在线；网页访问需验证访问密码，API 支持独立 Token 鉴权"
+	if serviceRequiresDrive(r.ServiceType) {
+		onlineMsg = serviceDisplayName(r.ServiceType) + " 在线；网页访问需验证当前账号邮箱"
+	}
+	r.Message = map[string]string{"installing": "正在安装并校验模型，请查看部署日志", "starting": "正在启动服务", "online": onlineMsg, "failed": "部署失败；实例可能仍在计费，请查看日志", "draining": "正在等待任务完成", "backing_up": "正在打包作品", "backup_ready": "正在等待 Drive 保存校验"}[v.Stage]
 	if !v.Health && v.Stage == "online" {
 		r.Message = "服务健康检查异常，暂不释放实例"
 	} else if v.Stage == "online" && v.Health && v.TunnelMode == "named" && v.URL == "" {
-		r.Message = "服务在线；正在建立 Cloudflare Named Tunnel 连接（若超过 15 秒未就绪，请查看“服务日志 → 隧道日志”核对 Token）"
+		r.Message = "服务在线；正在建立 Cloudflare Named Tunnel 连接（若超过 15 秒未就绪，请查看“服务日志 → 网页连接”核对 Token）"
 	}
-	if r.StartupError == "远端服务身份或版本不匹配，已暂停自动操作" || (v.Version == toyboxVersion && !remoteTunnelNeedsUpgrade(*r, v) && v.Stage == "online" && v.Health) {
+	if r.StartupError == "远端服务身份或版本不匹配，已暂停自动操作" || (v.Version == expectedVer && !remoteTunnelNeedsUpgrade(*r, v) && v.Stage == "online" && v.Health) {
 		r.StartupError = ""
 		if r.StartupPhase == "failed" {
 			r.StartupPhase = "done"
 		}
 	}
-	if v.Version != toyboxVersion {
+	if v.Version != expectedVer {
 		r.RemoteOutdated = true
 		if v.Stage == "online" && v.Health {
-			r.Message = "服务在线（远端运行旧版本 " + shortVersion(v.Version) + "，空闲时可点击热升级更新至 " + shortVersion(toyboxVersion) + "，或直接停止并保存释放）"
+			r.Message = "服务在线（远端运行旧版本 " + shortVersion(v.Version) + "，空闲时可点击热升级更新至 " + shortVersion(expectedVer) + "，或直接停止并释放）"
 		} else if r.Message != "" {
 			r.Message += "（远端旧版本 " + shortVersion(v.Version) + "）"
 		} else {
@@ -568,12 +614,41 @@ func (m *serviceManager) finishStop(r *ServiceRecord) error {
 		return m.fail(*r, e)
 	}
 	if r.BackupNonce == "" {
-		if e = m.command(*r, "drain", random()); e != nil {
-			return m.fail(*r, e)
+		if !serviceRequiresDrive(r.ServiceType) {
+			if v.Stage != "draining" || v.Busy {
+				if v.Stage != "draining" {
+					if e = m.command(*r, "drain", random()); e != nil {
+						return m.fail(*r, e)
+					}
+				}
+				r.State = "draining"
+				r.Message = "停止接收新任务，等待远端确认请求排空"
+				return m.put(*r)
+			}
+			r.State = "releasing"
+			r.Message = "请求已排空，正在释放实例"
+			if e = m.put(*r); e != nil {
+				return e
+			}
+			if _, e = m.identity(*r); e != nil {
+				return m.fail(*r, e)
+			}
+			if e = m.studio.compatibleRelease(r.Runtime); e != nil {
+				return m.fail(*r, e)
+			}
+			clearRuntimeState(r)
+			r.State = "stopped"
+			r.Message = serviceDisplayName(r.ServiceType) + " 实例已停止并释放"
+			return m.put(*r)
 		}
-		r.State = "draining"
-		r.Message = "停止接收新任务，等待任务完成"
-		if v.Busy {
+		if v.Stage != "draining" || v.Busy {
+			if v.Stage != "draining" {
+				if e = m.command(*r, "drain", random()); e != nil {
+					return m.fail(*r, e)
+				}
+			}
+			r.State = "draining"
+			r.Message = "停止接收新任务，等待任务完成与远端排空确认"
 			return m.put(*r)
 		}
 		r.BackupNonce = random()
@@ -612,16 +687,7 @@ func (m *serviceManager) finishStop(r *ServiceRecord) error {
 	if e = m.studio.compatibleRelease(r.Runtime); e != nil {
 		return m.fail(*r, e)
 	}
-	r.Runtime = ""
-	r.RunningWindow = ""
-	r.Operation = ""
-	r.PostSent = false
-	r.StopRequested = false
-	r.BackupNonce = ""
-	r.RemoteRoot = ""
-	r.RemoteVersion = ""
-	r.RemoteOutdated = false
-	r.URL = ""
+	clearRuntimeState(r)
 	r.State = "stopped"
 	r.Message = "作品已保存到 Drive，实例已释放"
 	return m.put(*r)
@@ -646,7 +712,7 @@ func (m *serviceManager) retryDeployment() (err error) {
 			m.startFailure(err)
 		}
 	}()
-	r := m.get()
+	r := normalizeRecord(m.get())
 	if e := m.startStep(&r, "checking_account", "继续部署：检查账号与原实例"); e != nil {
 		return e
 	}
@@ -656,27 +722,33 @@ func (m *serviceManager) retryDeployment() (err error) {
 	if r.Runtime == "" {
 		return errors.New("没有已确认的原实例，不能继续部署")
 	}
-	if e := m.startStep(&r, "checking_drive", "继续部署：检查 Drive 授权与 API"); e != nil {
+	if serviceRequiresDrive(r.ServiceType) {
+		if e := m.startStep(&r, "checking_drive", "继续部署：检查 Drive 授权与 API"); e != nil {
+			return e
+		}
+		dt, e := driveAccess(r.Account)
+		if e != nil {
+			return e
+		}
+		var check any
+		if e = driveJSON("GET", "https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)", dt, nil, &check); e != nil {
+			return e
+		}
+	}
+	if e := m.startStep(&r, "checking_runtime", "核对远端监督进程，避免重复安装"); e != nil {
 		return e
 	}
-	dt, e := driveAccess(r.Account)
-	if e != nil {
-		return e
-	}
-	var check any
-	if e = driveJSON("GET", "https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)", dt, nil, &check); e != nil {
-		return e
-	}
-	if e = m.startStep(&r, "checking_runtime", "核对远端监督进程，避免重复安装"); e != nil {
-		return e
-	}
+	expectedVer := expectedServiceVersion(r.ServiceType)
 	if v, stateErr := m.stateWithRetry(r); stateErr == nil {
-		if v.Version == toyboxVersion && remoteTunnelNeedsUpgrade(r, v) && (v.Stage == "online" || v.Stage == "starting") {
+		if v.Version == expectedVer && remoteTunnelNeedsUpgrade(r, v) && (v.Stage == "online" || v.Stage == "starting") {
 			return m.deployTunnelSupervisorOnly(&r)
 		}
-		if v.Version == toyboxVersion && !remoteTunnelNeedsUpgrade(r, v) && v.Stage != "failed" {
+		if v.Version == expectedVer && !remoteTunnelNeedsUpgrade(r, v) && v.Stage != "failed" {
 			return errors.New("监督进程仍在线，请查看日志；不重复执行安装")
 		}
+	}
+	if _, cfgErr := validateServiceConfig(r.ServiceType, r.Accelerator, r.Variant, r.ContextLength); cfgErr != nil {
+		return cfgErr
 	}
 	return m.deploy(&r)
 }
@@ -684,7 +756,7 @@ func (m *serviceManager) retryDeployment() (err error) {
 func openToyboxBrowser(u string) error { return platformOpenExternal(u) }
 func (s *Studio) ToyboxLogs(kind string) (string, error) {
 	m := s.services()
-	r := m.get()
+	r := normalizeRecord(m.get())
 	if kind == "deployment" && r.RemoteRoot == "" && r.StartupLog != "" {
 		return r.StartupLog, nil
 	}
@@ -694,7 +766,7 @@ func (s *Studio) ToyboxLogs(kind string) (string, error) {
 	if r.RemoteRoot == "" {
 		return "", errors.New("部署尚未创建日志目录")
 	}
-	if kind != "deployment" && kind != "toybox" && kind != "comfyui" && kind != "tunnel" {
+	if !serviceAllowedLogKinds(r.ServiceType)[kind] {
 		return "", errors.New("无效日志类型")
 	}
 	p, e := s.proxy(r.Runtime)
@@ -752,16 +824,22 @@ func downloadRuntime(p runtimeProxy, path string, out *os.File) error {
 }
 
 // Inspect only ColabStudio markers, never execute code or alter unknown instances.
-func (m *serviceManager) guardDuplicate(token string, r ServiceRecord) error {
+func (m *serviceManager) guardDuplicate(token string, r ServiceRecord) (map[string]struct{}, map[string]bool, error) {
 	var rows struct {
 		Assignments []assignment `json:"assignments"`
 	}
 	if e := tunnelRequest(httpClient, tunnelBase, token, "GET", "assignments?authuser=0", "", &rows); e != nil {
-		return e
+		return nil, nil, e
 	}
+	preExisting := make(map[string]struct{}, len(rows.Assignments))
+	occupiedAccels := make(map[string]bool, len(rows.Assignments))
 	for _, a := range rows.Assignments {
 		if !endpointPattern.MatchString(a.Endpoint) {
-			return errors.New("实例列表含无效 endpoint，未申请新实例")
+			return nil, nil, errors.New("实例列表含无效 endpoint，未申请新实例")
+		}
+		preExisting[a.Endpoint] = struct{}{}
+		if acc := strings.ToUpper(strings.TrimSpace(a.Accelerator)); acc != "" {
+			occupiedAccels[acc] = true
 		}
 		p := runtimeProxy{a.Proxy.URL, a.Proxy.Token}
 		foundRoot := false
@@ -778,11 +856,11 @@ func (m *serviceManager) guardDuplicate(token string, r ServiceRecord) error {
 				if strings.Contains(e.Error(), "HTTP 404") {
 					continue
 				}
-				return errors.New("已有实例暂不可核对服务标记，为避免重复占用，未申请新实例")
+				return nil, nil, errors.New("已有实例暂不可核对服务标记，为避免重复占用，未申请新实例")
 			}
 			foundRoot = true
 			if tree.Type != "directory" || len(tree.Content) > 100 {
-				return errors.New("已有服务标记目录异常，未申请新实例")
+				return nil, nil, errors.New("已有服务标记目录异常，未申请新实例")
 			}
 			for _, entry := range tree.Content {
 				if entry.Type != "directory" || !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(entry.Name) {
@@ -794,17 +872,17 @@ func (m *serviceManager) guardDuplicate(token string, r ServiceRecord) error {
 					Managed string `json:"managed_by"`
 				}
 				if e = remoteJSON(p, root+"/"+entry.Name, "deployment.json", &cfg); e != nil {
-					return errors.New("已有服务标记尚未确认，未申请新实例")
+					return nil, nil, errors.New("已有服务标记尚未确认，未申请新实例")
 				}
 				if cfg.Managed == "ColabStudio" && cfg.Binding == r.Binding {
-					return errors.New("账号已有 ColabStudio Toybox 服务标记，已阻止重复创建；请恢复原服务记录")
+					return nil, nil, errors.New("账号已有 ColabStudio 服务标记，已阻止重复创建；请恢复原服务记录")
 				}
 			}
 			break
 		}
 		_ = foundRoot
 	}
-	return nil
+	return preExisting, occupiedAccels, nil
 }
 
 func (m *serviceManager) keepAlive(r ServiceRecord) error {
@@ -862,26 +940,27 @@ func (m *serviceManager) reconcileGone(r *ServiceRecord) (bool, error) {
 			return false, nil
 		}
 	}
-	released := r.State == "releasing" && r.Archive != ""
-	r.Runtime = ""
-	r.Operation = ""
-	r.PostSent = false
-	r.StopRequested = false
-	r.BackupNonce = ""
-	r.RemoteRoot = ""
-	r.RemoteVersion = ""
-	r.RemoteOutdated = false
-	r.URL = ""
-	r.RunningWindow = ""
+	requiresDrive := serviceRequiresDrive(r.ServiceType)
+	hadRemote := r.RemoteRoot != ""
+	released := r.State == "releasing" && (!requiresDrive || !hadRemote || r.Archive != "")
+	clearRuntimeState(r)
 	if key, active, _ := ruleWindow(r.Rule, time.Now()); active {
 		r.LastWindow = key
 	}
 	if released {
 		r.State = "stopped"
-		r.Message = "Drive 已保存，云端列表已确认实例结束"
+		if requiresDrive && hadRemote {
+			r.Message = "Drive 已保存，云端列表已确认实例结束"
+		} else {
+			r.Message = serviceDisplayName(r.ServiceType) + " 云端列表已确认实例释放"
+		}
 	} else {
 		r.State = "lost"
-		r.Message = "云端列表确认实例已结束；上次备份后的临时作品可能丢失，本时段不会重新申请"
+		if requiresDrive {
+			r.Message = "云端列表确认实例已结束；上次备份后的临时作品可能丢失，本时段不会重新申请"
+		} else {
+			r.Message = serviceDisplayName(r.ServiceType) + " 实例已从云端回收或结束，本时段不会重新申请"
+		}
 	}
 	return true, nil
 }
@@ -906,13 +985,7 @@ func (m *serviceManager) releaseUninstalled(r *ServiceRecord) error {
 	if e := m.studio.compatibleRelease(r.Runtime); e != nil {
 		return m.fail(*r, e)
 	}
-	r.Runtime = ""
-	r.Operation = ""
-	r.PostSent = false
-	r.StopRequested = false
-	r.RunningWindow = ""
-	r.RemoteVersion = ""
-	r.RemoteOutdated = false
+	clearRuntimeState(r)
 	r.State = "stopped"
 	r.Message = "机器已释放，未部署服务"
 	return m.put(*r)
