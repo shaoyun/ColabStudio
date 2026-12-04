@@ -104,9 +104,9 @@
     connectedCallback() {
       ensureGlobalListeners();
       this._ensureTrigger();
-      this._ensureObserver();
       this._syncFromChildren();
       this._syncTrigger();
+      this._ensureObserver();
     }
 
     disconnectedCallback() {
@@ -208,8 +208,28 @@
 
     _ensureObserver() {
       if (this._observer) return;
-      this._observer = new MutationObserver(() => {
+      const isOptionMutation = (rec) => {
+        const t = rec.target;
+        if (this._trigger && (t === this._trigger || this._trigger.contains(t))) {
+          return false;
+        }
+        if (rec.type === 'childList') {
+          for (const n of rec.addedNodes) {
+            if (n && n.nodeName === 'CS-OPTION') return true;
+          }
+          for (const n of rec.removedNodes) {
+            if (n && n.nodeName === 'CS-OPTION') return true;
+          }
+          return false;
+        }
+        if (t === this) return false;
+        if (t && t.nodeName === 'CS-OPTION') return true;
+        if (t && t.parentElement && t.parentElement.nodeName === 'CS-OPTION') return true;
+        return false;
+      };
+      this._observer = new MutationObserver((records) => {
         if (this._mutating) return;
+        if (!records.some(isOptionMutation)) return;
         this._syncFromChildren();
         this._syncTrigger();
         if (this._open) this._renderMenu();
@@ -259,6 +279,7 @@
           else opt.removeAttribute('selected');
         }
       } finally {
+        if (this._observer) this._observer.takeRecords();
         this._mutating = false;
       }
       this._syncTrigger();
@@ -327,6 +348,7 @@
           else opt.removeAttribute('selected');
         }
       } finally {
+        if (this._observer) this._observer.takeRecords();
         this._mutating = false;
       }
       this._syncTrigger();
@@ -350,6 +372,7 @@
         if (extra.disabled) opt.setAttribute('disabled', '');
         this.append(opt);
       } finally {
+        if (this._observer) this._observer.takeRecords();
         this._mutating = false;
       }
       this._syncTrigger();
@@ -365,10 +388,21 @@
       const curVal = this.value;
       const curOpt = opts.find((o) => o.value === curVal) || opts[0];
       const text = curOpt ? (curOpt.dataset.trigger || curOpt.textContent.trim()) : '请选择';
-      this._labelEl.textContent = text;
-      this._trigger.title = curOpt ? curOpt.textContent.trim() : '';
-      this._trigger.disabled = this.disabled;
-      this._trigger.setAttribute('aria-expanded', this._open ? 'true' : 'false');
+      const titleText = curOpt ? curOpt.textContent.trim() : '';
+      const isDisabled = this.disabled;
+      const expanded = this._open ? 'true' : 'false';
+      if (this._labelEl.textContent !== text) {
+        this._labelEl.textContent = text;
+      }
+      if (this._trigger.title !== titleText) {
+        this._trigger.title = titleText;
+      }
+      if (this._trigger.disabled !== isDisabled) {
+        this._trigger.disabled = isDisabled;
+      }
+      if (this._trigger.getAttribute('aria-expanded') !== expanded) {
+        this._trigger.setAttribute('aria-expanded', expanded);
+      }
     }
 
     toggle() {
