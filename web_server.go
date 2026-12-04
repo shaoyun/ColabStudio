@@ -728,6 +728,10 @@ func composeWebPage() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	selectBytes, err := assets.ReadFile("web/select.js")
+	if err != nil {
+		return nil, err
+	}
 	appBytes, err := assets.ReadFile("web/app.js")
 	if err != nil {
 		return nil, err
@@ -742,7 +746,7 @@ func composeWebPage() ([]byte, error) {
 	}
 
 	pageHTML := strings.Replace(string(htmlBytes), "img-src data:", "img-src data:; connect-src 'self'", 1)
-	combinedJS := string(bridgeBytes) + "\n;\n" + string(appBytes) + "\n;\n" + string(telemetryBytes)
+	combinedJS := string(bridgeBytes) + "\n;\n" + string(selectBytes) + "\n;\n" + string(appBytes) + "\n;\n" + string(telemetryBytes)
 	iconDataURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(iconBytes)
 
 	page := strings.NewReplacer(

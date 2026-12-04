@@ -924,7 +924,7 @@ func gpuHourlyRateLabel(gpu string) string {
 	case "G4":
 		return "~10 CU/h"
 	case "H100":
-		return "Ultra 专属"
+		return "~18 CU/h"
 	default:
 		return ""
 	}

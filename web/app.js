@@ -199,7 +199,7 @@ const SERVICE_CATALOG={
    {gpu:'T4',fit:'recommended',badge:'保底秒开 · 性价比之王',cuHourly:'~1.24 CU/h',recommendedVariant:'large-v3-turbo',speed:'约 10x 实时速转写（100h 音频约 11~12 CU）',contextSweetSpot:'字幕制作、播客/会议转写与双卡保底',summary:'15 GB 显存秒开且费用最低，日常转写首选。'},
    {gpu:'L4',fit:'recommended',badge:'更高吞吐 · ~15x 速',cuHourly:'~2.33 CU/h',recommendedVariant:'large-v3-turbo',speed:'FP16 并发提速',contextSweetSpot:'large-v3 大批量音视频字幕库',summary:'22.5 GB 显存轻松容纳 large-v3，长片转写更快。'},
    {gpu:'A100',fit:'supported',badge:'高速吞吐',cuHourly:'~8.16 CU/h',recommendedVariant:'large-v3',speed:'ultra-fast 批量处理',contextSweetSpot:'大规模媒体文件快速批转',summary:'抢到 A100 后可复用顺带批处理音视频；单独转写选 T4/L4 更省 CU。'},
-   {gpu:'H100',fit:'supported',badge:'Ultra 高并发',cuHourly:'Ultra 专属',recommendedVariant:'large-v3',speed:'Ultra 旗舰高速批转',contextSweetSpot:'已开 H100 时复用批量字幕处理',summary:'Ultra 账号若已开启 H100 可直接复用转写；日常选 T4/L4 更划算。'},
+   {gpu:'H100',fit:'supported',badge:'Ultra 高并发',cuHourly:'~18 CU/h',recommendedVariant:'large-v3',speed:'Ultra 旗舰高速批转',contextSweetSpot:'已开 H100 时复用批量字幕处理',summary:'Ultra 账号若已开启 H100 可直接复用转写；日常选 T4/L4 更划算。'},
    {gpu:'G4',fit:'supported',badge:'大模型顺带可用',cuHourly:'~10 CU/h',recommendedVariant:'large-v3',speed:'满速批量转写',contextSweetSpot:'已开 G4 时复用',summary:'适合已开 G4 后顺带运行。'}
   ],
   modelHint:'支持网页拖拽上传生成 SRT/VTT/TXT，也兼容 OpenAI Audio API，全部免 Drive。',
@@ -220,7 +220,7 @@ const SERVICE_CATALOG={
    {gpu:'T4',fit:'supported',badge:'轻量保底 · 480p',cuHourly:'~1.24 CU/h',recommendedVariant:'x4v3',speed:'720p→1080p 较 L4 慢，适合先保底或 2 秒试跑',contextSweetSpot:'短片段测试、轻量放大',summary:'内建 batch=1 显存保守策略不 OOM，重活建议换 L4 反而更省 CU。'},
    {gpu:'L4',fit:'recommended',badge:'综合最省 · 实测 ~0.12 CU/条',cuHourly:'~2.33 CU/h',recommendedVariant:'x4v3',speed:'30 秒 720p→1080p 约 98 秒，NVENC 管道直出',contextSweetSpot:'720p→1080p / 4K 流水线修复',summary:'速度比 T4 快 5 倍以上，单位产出单元更低，综合首选。'},
    {gpu:'A100',fit:'recommended',badge:'4K 批量高速',cuHourly:'~8.16 CU/h',recommendedVariant:'x4v3',speed:'更高 FP16 吞吐，4K 高帧率加速显著',contextSweetSpot:'4K 超分、60fps 视频批修',summary:'40 GB 显存轻松处理高分辨率高帧率素材。'},
-   {gpu:'H100',fit:'supported',badge:'Ultra 极速精修',cuHourly:'Ultra 专属',recommendedVariant:'x4v3',speed:'FP16 极限吞吐，4K 60fps 大批量提速明显',contextSweetSpot:'Ultra 账号高分辨率长片批量精修',summary:'Ultra 旗舰显存与算力充沛；日常 1080p 修复用 L4 单位成本更低。'},
+   {gpu:'H100',fit:'supported',badge:'Ultra 极速精修',cuHourly:'~18 CU/h',recommendedVariant:'x4v3',speed:'FP16 极限吞吐，4K 60fps 大批量提速明显',contextSweetSpot:'Ultra 账号高分辨率长片批量精修',summary:'Ultra 旗舰显存与算力充沛；日常 1080p 修复用 L4 单位成本更低。'},
    {gpu:'G4',fit:'supported',badge:'高分辨率充裕',cuHourly:'~10 CU/h',recommendedVariant:'x4v3',speed:'96 GB 显存连续直出无压力',contextSweetSpot:'长片连续修复',summary:'单价较高，适合已抢到 G4 后快速批处理。'}
   ],
   modelHint:'通过 ffmpeg 逐帧流进显存再直接 h264_nvenc 编码保留原音轨，零中间帧落地且支持 2 秒试跑，免 Drive。',
@@ -233,7 +233,7 @@ const MACHINE_SPECS={
  T4:{vram:'15 GB',cuHourly:'~1.24 CU/h',badge:'15 GB · ~1.24 CU/h · 秒开'},
  L4:{vram:'22.5 GB',cuHourly:'~2.33 CU/h',badge:'22.5 GB · ~2.33 CU/h · 首选'},
  A100:{vram:'40 GB',cuHourly:'~8.16 CU/h',badge:'40 GB · ~8.16 CU/h · 高速'},
- H100:{vram:'80 GB',cuHourly:'Ultra 专属',badge:'80 GB · Ultra 旗舰'},
+ H100:{vram:'80 GB',cuHourly:'~18 CU/h',badge:'80 GB · ~18 CU/h · Ultra 旗舰'},
  G4:{vram:'96 GB',cuHourly:'~10 CU/h',badge:'96 GB · ~10 CU/h · Blackwell'}
 };
 function serviceSpec(id){return SERVICE_CATALOG[id||'toybox']||SERVICE_CATALOG.toybox}
@@ -250,7 +250,17 @@ function renderInlineCode(el,markup){
  });
 }
 let serviceSnapshot=null,servicePollBusy=false,servicePollPromise=null,ruleDirty=false,guardDirty=false,confirmPending=false,machineConfigGeneration=0,driveAuthGeneration=0,driveAuthPending=false,driveAuthPreparing=false,driveAuthID='',driveIsConnected=false,driveAccountMismatch=false,driveFolderID='',lastDriveStatus=null,webAccessReady=false,webAccessRuntime='',tunnelURLDirty=false,tunnelStatusLoaded=false,tunnelFeedbackAt=0;
-function setSelectValue(sel,val,formatLabel){if(!sel)return;const s=String(val);if(!Array.from(sel.options).some(o=>o.value===s)){const o=document.createElement('option');o.value=s;o.textContent=formatLabel?formatLabel(s):s;sel.append(o)}sel.value=s}
+function setSelectValue(sel,val,formatLabel){
+ if(!sel)return;
+ const s=String(val);
+ if(typeof sel.addOption==='function'){
+  sel.addOption(s,formatLabel?formatLabel(s):s);
+  if(sel.value!==s)sel.value=s;
+  return;
+ }
+ if(!Array.from(sel.options).some(o=>o.value===s)){const o=document.createElement('option');o.value=s;o.textContent=formatLabel?formatLabel(s):s;sel.append(o)}
+ sel.value=s;
+}
 const serviceStates={stopped:'未启动',allocated:'机器已唤醒',allocating:'申请中',uncertain:'申请待核对',installing:'部署中',starting:'启动中',online:'在线',draining:'等待任务完成',backing_up:'保存中',backup_ready:'备份就绪',releasing:'释放中',failed:'部署失败',disconnected:'连接异常',lost:'实例已结束'};
 function serviceDate(value){const d=new Date(value);return !value||d.getFullYear()<2000?'尚未记录':d.toLocaleString('zh-CN')}
 let serviceRead=call,driveStatusPollBusy=false,webAccessPollBusy=false,progressPollBusy=false;
@@ -404,9 +414,13 @@ function syncLogKindSelect(spec){
  const curKey=Array.from(sel.options).map(o=>o.value).join(',');
  const nextKey=wanted.map(x=>x[0]).join(',');
  if(curKey!==nextKey){
-  sel.replaceChildren(...wanted.map(([val,label])=>{const o=document.createElement('option');o.value=val;o.textContent=label;return o}));
-  if(wanted.some(([val])=>val===cur))sel.value=cur;
-  else sel.value=wanted[0][0];
+  if(typeof sel.setOptions==='function'){
+   sel.setOptions(wanted.map(([val,label])=>({value:val,label})));
+  }else{
+   sel.replaceChildren(...wanted.map(([val,label])=>{const o=document.createElement('option');o.value=val;o.textContent=label;return o}));
+  }
+  const nextVal=wanted.some(([val])=>val===cur)?cur:wanted[0][0];
+  if(sel.value!==nextVal)sel.value=nextVal;
   serviceLogInstance='';
  }
 }
@@ -456,26 +470,39 @@ function syncModelConfigUI(r,spec){
  box.hidden=false;
  $('serviceVariantLabel').textContent=spec.variantLabel||'版本';
  const vSel=$('serviceVariant'),cSel=$('serviceContextLength');
- const vKey=spec.variants.map(v=>v.id).join(',');
- if(Array.from(vSel.options).map(o=>o.value).join(',')!==vKey){
-  vSel.replaceChildren(...spec.variants.map(v=>{const o=document.createElement('option');o.value=v.id;o.textContent=v.label;return o}));
+ const vItems=spec.variants.map(v=>({
+  value:v.id,
+  label:v.label,
+  disabled:!!(r.runtime&&Array.isArray(v.accelerators)&&!v.accelerators.includes(acc))
+ }));
+ const vSig=vItems.map(item=>`${item.value}:${item.disabled?1:0}:${item.label}`).join('|');
+ const curVSig=Array.from(vSel.options).map(o=>`${o.value}:${o.disabled?1:0}:${o.textContent}`).join('|');
+ if(curVSig!==vSig){
+  if(typeof vSel.setOptions==='function'){
+   vSel.setOptions(vItems);
+  }else{
+   vSel.replaceChildren(...vItems.map(item=>{const o=document.createElement('option');o.value=item.value;o.textContent=item.label;o.disabled=item.disabled;return o}));
+  }
  }
- Array.from(vSel.options).forEach(opt=>{
-  const v=spec.variants.find(item=>item.id===opt.value);
-  opt.disabled=!!(r.runtime&&v&&Array.isArray(v.accelerators)&&!v.accelerators.includes(acc));
- });
- vSel.value=r.variant||spec.variants[0].id;
+ const targetVar=r.variant||spec.variants[0].id;
+ if(vSel.value!==targetVar)vSel.value=targetVar;
  vSel.disabled=serviceLocked;
  const ctxField=cSel.closest('.model-config-field');
  if(!spec.contexts?.length){
   if(ctxField)ctxField.hidden=true;
  }else{
   if(ctxField)ctxField.hidden=false;
-  const cKey=spec.contexts.map(c=>c[0]).join(',');
-  if(Array.from(cSel.options).map(o=>o.value).join(',')!==cKey){
-   cSel.replaceChildren(...spec.contexts.map(([val,lbl])=>{const o=document.createElement('option');o.value=String(val);o.textContent=lbl;return o}));
+  const cKey=spec.contexts.map(c=>c[0]+':'+c[1]).join('|');
+  const curCKey=Array.from(cSel.options).map(o=>o.value+':'+o.textContent).join('|');
+  if(curCKey!==cKey){
+   if(typeof cSel.setOptions==='function'){
+    cSel.setOptions(spec.contexts.map(([val,lbl])=>({value:String(val),label:lbl})));
+   }else{
+    cSel.replaceChildren(...spec.contexts.map(([val,lbl])=>{const o=document.createElement('option');o.value=String(val);o.textContent=lbl;return o}));
+   }
   }
-  cSel.value=String(r.contextLength||spec.defaultContext);
+  const targetCtx=String(r.contextLength||spec.defaultContext);
+  if(cSel.value!==targetCtx)cSel.value=targetCtx;
   cSel.disabled=serviceLocked;
  }
  $('serviceModelHint').textContent=spec.modelHint||'';
@@ -599,17 +626,34 @@ function applyServiceControls(){
  if($('apiEndpointsDesc'))renderInlineCode($('apiEndpointsDesc'),spec.apiEndpoints);
  if($('automationScopeDesc'))$('automationScopeDesc').textContent='规则只管理当前账号绑定的 '+spec.name+'。启用后按服务页所选机器与规格自动申请计费 GPU，'+(reqDrive?'任务完成且 Drive 保存成功后释放。':'到达结束时间或无活跃请求后释放。')+'错过的启动不补开。';
  const allowedGPUs=(spec.variants&&spec.variants.find(v=>v.id===(r.variant||spec.variants[0].id))?.accelerators)||spec.accelerators;
- Array.from($('machineType').options).forEach(opt=>{
-  opt.disabled=!allowedGPUs.includes(opt.value);
-  const adv=(spec.gpuMatrix||[]).find(item=>item.gpu===opt.value);
-  const specMeta=MACHINE_SPECS[opt.value]||{};
+ const mSel=$('machineType');
+ const gpuList=['T4','L4','A100','H100','G4'];
+ const mItems=gpuList.map(gpu=>{
+  const dis=!allowedGPUs.includes(gpu);
+  const adv=(spec.gpuMatrix||[]).find(item=>item.gpu===gpu);
+  const specMeta=MACHINE_SPECS[gpu]||{};
   const vram=specMeta.vram||'';
   const rate=adv?.cuHourly||specMeta.cuHourly||'';
-  if(adv&&vram)opt.textContent=opt.value+' · '+vram+'（'+adv.badge+(rate?' · '+rate:'')+'）';
-  else if(vram)opt.textContent=opt.value+' · '+vram+(opt.disabled?'（当前服务不支持）':(rate?'（'+rate+'）':''));
-  else opt.textContent=opt.value+(opt.disabled?'（当前服务不支持）':'');
+  const label=(adv&&vram)
+   ?(gpu+' · '+vram+'（'+adv.badge+(rate?' · '+rate:'')+'）')
+   :(vram?(gpu+' · '+vram+(dis?'（当前服务不支持）':(rate?'（'+rate+'）':''))):(gpu+(dis?'（当前服务不支持）':'')));
+  const title=vram?(gpu+' · '+vram):gpu;
+  const sub=dis?'当前服务或所选版本不支持':(adv?(adv.badge+(rate?' · '+rate:'')):(rate||''));
+  return {value:gpu,label,title,sub,disabled:dis};
  });
- $('machineType').value=acc;
+ const mSig=mItems.map(item=>`${item.value}:${item.disabled?1:0}:${item.label}:${item.sub}`).join('|');
+ if(mSel.dataset.optSig!==mSig){
+  mSel.dataset.optSig=mSig;
+  if(typeof mSel.setOptions==='function'){
+   mSel.setOptions(mItems);
+  }else{
+   Array.from(mSel.options).forEach(opt=>{
+    const item=mItems.find(x=>x.value===opt.value);
+    if(item){opt.disabled=item.disabled;opt.textContent=item.label}
+   });
+  }
+ }
+ if(mSel.value!==acc)mSel.value=acc;
  $('selectedMachineName').textContent=ms.vram?(acc+' GPU · '+ms.vram):(acc+' GPU');
  const curAdv=(spec.gpuMatrix||[]).find(item=>item.gpu===acc);
  if($('machineVramBadge')){

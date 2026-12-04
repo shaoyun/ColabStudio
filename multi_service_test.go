@@ -40,6 +40,9 @@ func TestG4MachineTypeAndAssignPath(t *testing.T) {
 	if catalog[0].GPUMatrix[0].CUHourly == "" {
 		t.Fatal("expected CUHourly rate label on GPU matrix cards")
 	}
+	if h100Rate := gpuHourlyRateLabel("H100"); !strings.Contains(h100Rate, "CU/h") {
+		t.Fatalf("expected H100 CUHourly label to contain CU/h, got %q", h100Rate)
+	}
 
 	g4Path := assignPath("nb-g4", "G4")
 	if !strings.Contains(g4Path, "accelerator=G4") {
