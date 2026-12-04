@@ -6,7 +6,7 @@
 
 ## 核心特性
 
-- **6 类开箱即用托管服务**：集成 **H3 Toybox**、**GLM-5.3-Flash**、**Qwen3.8-27B**、**Inkling-2-Mini**、**Faster-Whisper** 与 **视频超分修复**，统一通过公网隧道与标准化 API 暴露。
+- **7 类开箱即用托管服务**：集成 **H3 Toybox**、**GLM-5.3-Flash**、**Qwen3.8-27B**、**Qwen4-35B-A3B**、**Inkling-2-Mini**、**Faster-Whisper** 与 **视频超分修复**，统一通过公网隧道与标准化 API 暴露。
 - **多卡抢占策略与双卡接力**：内置多种 GPU 降级优先级链（如 `L4 → A100 → G4`、`L4 → A100 → H100 → G4` 等），自动跳过无权限（400）与已占用（412）型号，并内置轮次与总请求上限防风控。
 - **错峰窗口与保活/防漏电熔断**：展示北京时间错峰抢卡参考窗口（`06:00–11:00`、`14:00–20:00`）；默认维持 WebSocket 心跳保活，同时支持按需开关“空闲自动停止”与“单次运行时长上限”。
 - **多账号配额监测与排程**：集中查看各 Google 账号剩余 CU 算力单元、活跃 GPU/CPU 运行时并一键释放空闲实例，支持每周定时自动化启停规则。
@@ -22,7 +22,8 @@
 | **H3 Toybox** (`toybox`) | MiniMax H3 + ComfyUI 交互与备份工作流 | 是 | `L4` | Web UI / 多路实时日志 |
 | **GLM-5.3-Flash** (`glm53`) | Project Maya (`sm_120`) EXL3 + DFlash2 推理 | 否 | `G4` | OpenAI + Anthropic |
 | **Qwen3.8-27B** (`qwen38`) | 多模态视觉/文本推理（GGUF / BF16） | 否 | `L4` | OpenAI + Anthropic |
-| **Inkling-2-Mini** (`inkling2`) | 轻量长上下文推理（Strata / GGUF） | 否 | `A100` | OpenAI + Anthropic |
+| **Qwen4-35B-A3B** (`qwen4`) | 35B/3B MoE 多模态推理（Unsloth GGUF+MTP / Strata 0.2.25 q4_lite · 1M 上下文） | 否 | `L4` | OpenAI + Anthropic |
+| **Inkling-2-Mini** (`inkling2`) | 轻量长上下文推理（Strata 0.2.25 / GGUF） | 否 | `A100` | OpenAI + Anthropic |
 | **Faster-Whisper** (`whisper`) | 音视频高精度语音转写服务 | 否 | `T4` | Web UI + OpenAI Audio API |
 | **视频超分修复** (`upscaler`) | Real-ESRGAN `SRVGGNetCompact` 实时流式超分 | 否 | `L4` | Web UI + 异步任务与 Range 下载 |
 
@@ -61,7 +62,7 @@ go run .
 | 文档 | 内容摘要 |
 | --- | --- |
 | [认证、凭证与安全模型](docs/auth-and-security.md) | 复用 EasyColab 授权、导入 OAuth 配置、自建 Desktop 客户端，以及 Keychain / 无头 Vault 加密与网关头清洗 |
-| [内置托管服务目录](docs/services.md) | 6 类服务的量化变体、上下文档位、兼容 API、GPU 适配范围与 CU 消耗速率参考 |
+| [内置托管服务目录](docs/services.md) | 7 类服务的量化变体、上下文档位、兼容 API、GPU 适配范围与 CU 消耗速率参考 |
 | [多卡调度、定时与保活监控](docs/scheduling-and-monitoring.md) | 多卡抢占策略链、防风控上限、错峰时段提示、ServiceGuard 防漏电熔断、CU 与运行时管理 |
 | [Linux 无头服务与 Web / REST API](docs/linux-web-api.md) | 交叉编译参数、环境变量与 CLI 标志、systemd 配置模板及 `/api/v1/*` 完整端点列表 |
 | [开发、架构与测试验证](docs/development.md) | Go 1.27.3 / MyGo v0.10.0 目录结构、双编译标签构建及 Go / JS / Python 自动化测试命令 |

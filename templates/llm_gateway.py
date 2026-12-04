@@ -103,6 +103,8 @@ def _service_title(dep):
         return 'GLM-5.3-Flash'
     if stype == 'qwen38':
         return 'Qwen3.8-27B'
+    if stype == 'qwen4':
+        return 'Qwen4-35B-A3B'
     if stype == 'inkling2':
         return 'Inkling-2-Mini'
     return str(dep.get('model_name') or 'ColabStudio LLM')

@@ -1,0 +1,122 @@
+{
+  "version": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "llama_cpp": {
+    "fallback_tag": "b12977",
+    "cuda_prefix": "ubuntu-cuda-12.",
+    "fallback_main_sha256": "894a5a682bf6dd95782b2f3225da8eb042ec99dc1d934b0d6d8ac1088a2b9ef9",
+    "fallback_cudart_sha256": "55bdcd57443b431f9397a7256dc9d292ceb9b001e452405be0d72662bc948964"
+  },
+  "strata": {
+    "release_tag": "v0.2.25",
+    "pr_number": 7774,
+    "pr_commit": "ac85058cad203cbd5aa2ea726fe2156a162eb0ef",
+    "pr_source_url": "https://github.com/saatvik-viniak/Strata/archive/ac85058cad203cbd5aa2ea726fe2156a162eb0ef.tar.gz",
+    "control": {
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.25/strata-control-0.1.73-linux-x86_64.tar.gz",
+      "sha256": "abb73b42dabb520b5bf849424fb5e08da004e1df2ed5debada09bf28ce2b3377"
+    },
+    "min_disk_gib": 68,
+    "min_vram_gib": 15.0,
+    "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+    "files": [
+      {
+        "role": "shard1",
+        "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        "size": 23664328800,
+        "sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76"
+      },
+      {
+        "role": "shard2",
+        "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+        "size": 11520258240,
+        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+      },
+      {
+        "role": "mtp",
+        "file": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+        "size": 2006805984,
+        "sha256": "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"
+      },
+      {
+        "role": "mmproj",
+        "file": "mmproj-BF16.gguf",
+        "size": 902822144,
+        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
+      }
+    ]
+  },
+  "gguf": {
+    "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+    "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
+    "mmproj": {
+      "file": "mmproj-BF16.gguf",
+      "size": 902822144,
+      "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
+    },
+    "variants": {
+      "gguf_iq4xs": {
+        "model_id": "Qwen4-35B-A3B-UD-IQ4_XS",
+        "min_disk_gib": 40,
+        "trunk_gb": 20.0,
+        "files": [
+          {
+            "role": "shard1",
+            "file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "size": 20516282464,
+            "sha256": "513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c"
+          },
+          {
+            "role": "shard2",
+            "file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+            "size": 11520258240,
+            "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+          }
+        ]
+      },
+      "gguf_q4xl": {
+        "model_id": "Qwen4-35B-A3B-UD-Q4_K_XL",
+        "min_disk_gib": 45,
+        "trunk_gb": 24.0,
+        "files": [
+          {
+            "role": "shard1",
+            "file": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "size": 24719106144,
+            "sha256": "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8"
+          },
+          {
+            "role": "shard2",
+            "file": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+            "size": 11520258240,
+            "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+          }
+        ]
+      },
+      "gguf_q3xl": {
+        "model_id": "Qwen4-35B-A3B-UD-Q3_K_XL",
+        "min_disk_gib": 38,
+        "trunk_gb": 19.0,
+        "files": [
+          {
+            "role": "shard1",
+            "file": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf",
+            "size": 19360743520,
+            "sha256": "3ecae346a732f093669d01389afa4f2c3a2cf5cc0642a4fc58e4cc2733050967"
+          },
+          {
+            "role": "shard2",
+            "file": "UD-Q3_K_XL/Qwen4-35B-A3B-UD-Q3_K_XL-00002-of-00002.gguf",
+            "size": 11520258240,
+            "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+          }
+        ]
+      }
+    }
+  },
+  "cloudflared": {
+    "version": "2026.11.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.11.0/cloudflared-linux-amd64",
+    "sha256": "51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+  }
+}

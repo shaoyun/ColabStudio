@@ -34,8 +34,8 @@ func TestG4MachineTypeAndAssignPath(t *testing.T) {
 		t.Fatalf("expected Upscaler on T4 to succeed, got %+v, %v", opt, err)
 	}
 	catalog := serviceCatalogList()
-	if len(catalog) != 6 {
-		t.Fatalf("expected 6 services in catalog, got %d", len(catalog))
+	if len(catalog) != 7 {
+		t.Fatalf("expected 7 services in catalog, got %d", len(catalog))
 	}
 	if catalog[0].GPUMatrix[0].CUHourly == "" {
 		t.Fatal("expected CUHourly rate label on GPU matrix cards")
@@ -98,14 +98,14 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 	_, s, m, _ := setupIsolatedTestEnv(t, "tok-catalog-123456", nil)
 
 	catalog := s.ServiceCatalog()
-	if len(catalog) != 6 {
-		t.Fatalf("ServiceCatalog len = %d, want 6", len(catalog))
+	if len(catalog) != 7 {
+		t.Fatalf("ServiceCatalog len = %d, want 7", len(catalog))
 	}
 	byID := map[string]ServiceSpec{}
 	for _, spec := range catalog {
 		byID[spec.ID] = spec
 	}
-	if !byID[ServiceTypeToybox].RequiresDrive || byID[ServiceTypeGLM53].RequiresDrive || byID[ServiceTypeQwen38].RequiresDrive || byID[ServiceTypeInkling2].RequiresDrive || byID[ServiceTypeWhisper].RequiresDrive || byID[ServiceTypeUpscaler].RequiresDrive {
+	if !byID[ServiceTypeToybox].RequiresDrive || byID[ServiceTypeGLM53].RequiresDrive || byID[ServiceTypeQwen38].RequiresDrive || byID[ServiceTypeQwen4].RequiresDrive || byID[ServiceTypeInkling2].RequiresDrive || byID[ServiceTypeWhisper].RequiresDrive || byID[ServiceTypeUpscaler].RequiresDrive {
 		t.Fatalf("unexpected RequiresDrive flags: %+v", byID)
 	}
 
@@ -166,6 +166,33 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 		}
 	}
 
+	// Qwen4-35B-A3B validation
+	if _, err := validateServiceConfig(ServiceTypeQwen4, "T4", "gguf_iq4xs", 131072); err == nil {
+		t.Fatal("expected qwen4 to reject T4")
+	}
+	if _, err := validateServiceConfig(ServiceTypeQwen4, "L4", "bad_variant", 131072); err == nil {
+		t.Fatal("expected qwen4 to reject invalid variant")
+	}
+	if _, err := validateServiceConfig(ServiceTypeQwen4, "L4", "gguf_iq4xs", 32768); err == nil {
+		t.Fatal("expected qwen4 to reject 32768 context")
+	}
+	for _, v := range []string{"gguf_iq4xs", "gguf_q4xl", "gguf_q3xl", "strata"} {
+		for _, okAcc := range []string{"L4", "A100", "H100", "G4"} {
+			for _, ctx := range []int{65536, 131072, 262144, 524288, 1048576} {
+				opt, err := validateServiceConfig(ServiceTypeQwen4, okAcc, v, ctx)
+				if err != nil || opt.Accelerator != okAcc || opt.Variant != v || opt.ContextLength != ctx {
+					t.Fatalf("expected qwen4 %s (%s, %d) valid: %+v, %v", v, okAcc, ctx, opt, err)
+				}
+			}
+		}
+	}
+	if normalizeServiceType("qwen4-35b-a3b") != ServiceTypeQwen4 {
+		t.Fatalf("normalizeServiceType qwen4-35b-a3b = %q", normalizeServiceType("qwen4-35b-a3b"))
+	}
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwen4, Variant: "strata"}); got != "qwen4-35b-a3b-strata" {
+		t.Fatalf("serviceModelName qwen4 strata = %q", got)
+	}
+
 	// Preset preservation across switches
 	if err := s.SaveServiceConfig(ServiceConfigInput{ServiceType: ServiceTypeGLM53, Variant: "3.05", ContextLength: 262144}); err != nil {
 		t.Fatalf("switch to glm53: %v", err)
@@ -221,9 +248,15 @@ func TestLegacyRecordNormalizationAndLockfileParity(t *testing.T) {
 		t.Fatalf("normalizeRecord qwen38 = %+v", normQ)
 	}
 
+	normQ4 := normalizeRecord(ServiceRecord{ServiceType: "qwen4-35b-a3b", Accelerator: "L4", Variant: "strata"})
+	if normQ4.ServiceType != ServiceTypeQwen4 || normQ4.ContextLength != 131072 {
+		t.Fatalf("normalizeRecord qwen4 = %+v", normQ4)
+	}
+
 	for st, expectedVer := range map[string]string{
 		ServiceTypeGLM53:    glm53Version,
 		ServiceTypeQwen38:   qwen38Version,
+		ServiceTypeQwen4:    qwen4Version,
 		ServiceTypeInkling2: inkling2Version,
 	} {
 		files := serviceDeployFiles(st)
@@ -290,6 +323,9 @@ func TestLLMModelLoadProgressLogsAndTemplates(t *testing.T) {
 	if got := serviceSupervisorTemplate(ServiceTypeQwen38); got != "templates/qwen38_supervisor.py" {
 		t.Fatalf("supervisor template qwen38 = %q", got)
 	}
+	if got := serviceSupervisorTemplate(ServiceTypeQwen4); got != "templates/qwen4_supervisor.py" {
+		t.Fatalf("supervisor template qwen4 = %q", got)
+	}
 	if got := serviceSupervisorTemplate(ServiceTypeInkling2); got != "templates/inkling2_supervisor.py" {
 		t.Fatalf("supervisor template inkling2 = %q", got)
 	}
@@ -300,6 +336,10 @@ func TestLLMModelLoadProgressLogsAndTemplates(t *testing.T) {
 	llmKinds := serviceAllowedLogKinds(ServiceTypeInkling2)
 	if !llmKinds["engine"] || !llmKinds["gateway"] || llmKinds["comfyui"] || llmKinds["toybox"] {
 		t.Fatalf("unexpected inkling2 allowed log kinds: %+v", llmKinds)
+	}
+	qwen4Kinds := serviceAllowedLogKinds(ServiceTypeQwen4)
+	if !qwen4Kinds["engine"] || !qwen4Kinds["gateway"] || qwen4Kinds["comfyui"] || qwen4Kinds["toybox"] {
+		t.Fatalf("unexpected qwen4 allowed log kinds: %+v", qwen4Kinds)
 	}
 	toyboxKinds := serviceAllowedLogKinds(ServiceTypeToybox)
 	if !toyboxKinds["comfyui"] || !toyboxKinds["toybox"] || toyboxKinds["engine"] {
@@ -360,7 +400,7 @@ func TestWebServerMultiServiceRESTEndpoints(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/service/catalog", nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"glm53"`) || !strings.Contains(rec.Body.String(), `"qwen38"`) || !strings.Contains(rec.Body.String(), `"inkling2"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"glm53"`) || !strings.Contains(rec.Body.String(), `"qwen38"`) || !strings.Contains(rec.Body.String(), `"qwen4"`) || !strings.Contains(rec.Body.String(), `"inkling2"`) {
 		t.Fatalf("catalog = %d: %s", rec.Code, rec.Body.String())
 	}
 
@@ -411,6 +451,27 @@ func TestWebServerMultiServiceRESTEndpoints(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"serviceType":"inkling2"`) || !strings.Contains(rec.Body.String(), `"modelName":"inkling-2-mini-sq-20"`) || !strings.Contains(rec.Body.String(), `"anthropicBaseURL":"https://inkling-test.trycloudflare.com"`) {
 		t.Fatalf("credentials = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 5.5 POST /api/v1/service/config valid qwen4 strata 1M on A100 & GET /api/v1/service/credentials
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"qwen4","accelerator":"A100","variant":"strata","contextLength":1048576}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-strata"`) {
+		t.Fatalf("config qwen4 = %d: %s", rec.Code, rec.Body.String())
+	}
+	rq4 := m.get()
+	rq4.URL = "https://qwen4-test.trycloudflare.com"
+	if err := m.put(rq4); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/service/credentials", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"serviceType":"qwen4"`) || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-strata"`) || !strings.Contains(rec.Body.String(), `"anthropicBaseURL":"https://qwen4-test.trycloudflare.com"`) {
+		t.Fatalf("qwen4 credentials = %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 6. releaseUninstalled on uninstalled GLM-5.3 runtime releases without Drive backup

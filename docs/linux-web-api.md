@@ -66,7 +66,7 @@ ExecStart=/usr/local/bin/colabstudio-server
 
 ### 通用服务控制 (`/api/v1/service/*`)
 
-适用于全部 6 类内置托管服务（`toybox`、`glm53`、`qwen38`、`inkling2`、`whisper`、`upscaler`）：
+适用于全部 7 类内置托管服务（`toybox`、`glm53`、`qwen38`、`qwen4`、`inkling2`、`whisper`、`upscaler`）：
 
 - `GET /api/v1/service/catalog`：获取服务目录、变体、上下文选项与 GPU 费率说明。
 - `GET / POST /api/v1/service/config`：读取或保存服务配置（变体、上下文、GPU 等）。

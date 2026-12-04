@@ -427,7 +427,7 @@ func (s *Studio) ServiceStatus() ServiceStatus {
 	}
 	namedTunnel, hasToken := namedTunnelActive(r)
 	var anthropicURL string
-	if r.ServiceType == ServiceTypeGLM53 || r.ServiceType == ServiceTypeQwen38 || r.ServiceType == ServiceTypeInkling2 {
+	if r.ServiceType == ServiceTypeGLM53 || r.ServiceType == ServiceTypeQwen38 || r.ServiceType == ServiceTypeQwen4 || r.ServiceType == ServiceTypeInkling2 {
 		if u, err := urlForToyboxWithCustom(r.URL, r.TunnelURL); err == nil {
 			anthropicURL = strings.TrimRight(u, "/")
 		}
@@ -1376,7 +1376,7 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 	}
 	nextType := normalizeServiceType(input.ServiceType)
 	if !validServiceType(nextType) {
-		return errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、inkling2、whisper 或 upscaler")
+		return errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、qwen4、inkling2、whisper 或 upscaler")
 	}
 	oldType := r.ServiceType
 	presets := maps.Clone(r.ServicePresets)

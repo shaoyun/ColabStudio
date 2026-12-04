@@ -9,13 +9,15 @@ const (
 	ServiceTypeToybox   = "toybox"
 	ServiceTypeGLM53    = "glm53"
 	ServiceTypeQwen38   = "qwen38"
+	ServiceTypeQwen4    = "qwen4"
 	ServiceTypeInkling2 = "inkling2"
 	ServiceTypeWhisper  = "whisper"
 	ServiceTypeUpscaler = "upscaler"
 
 	glm53Version    = "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0"
 	qwen38Version   = "2d9571f8ce46e151f61c6499c99dee6079e1d610"
-	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a75661b"
+	qwen4Version    = "85a51187d937d87d799be9a10fa30732ee31432c"
+	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a756625"
 	whisperVersion  = "7077686973706572303030303030303030303001"
 	upscalerVersion = "75707363616c6572303030303030303030303001"
 )
@@ -84,6 +86,8 @@ func normalizeServiceType(value string) string {
 		return ServiceTypeGLM53
 	case ServiceTypeQwen38, "qwen3.8", "qwen3.8-27b", "qwen38_27b":
 		return ServiceTypeQwen38
+	case ServiceTypeQwen4, "qwen4-35b", "qwen4-35b-a3b", "qwen4_35b", "qwen4_35b_a3b", "qwen4-a3b":
+		return ServiceTypeQwen4
 	case ServiceTypeInkling2, "inkling-2", "inkling-2-mini", "inkling2-mini", "inkling":
 		return ServiceTypeInkling2
 	case ServiceTypeWhisper, "faster-whisper", "faster_whisper", "whisper-asr":
@@ -97,7 +101,7 @@ func normalizeServiceType(value string) string {
 
 func validServiceType(value string) bool {
 	switch normalizeServiceType(value) {
-	case ServiceTypeToybox, ServiceTypeGLM53, ServiceTypeQwen38, ServiceTypeInkling2, ServiceTypeWhisper, ServiceTypeUpscaler:
+	case ServiceTypeToybox, ServiceTypeGLM53, ServiceTypeQwen38, ServiceTypeQwen4, ServiceTypeInkling2, ServiceTypeWhisper, ServiceTypeUpscaler:
 		return true
 	default:
 		return false
@@ -110,6 +114,8 @@ func defaultServiceOption(serviceType string) ServiceOption {
 		return ServiceOption{Accelerator: "G4", Variant: "2.51", ContextLength: 131072}
 	case ServiceTypeQwen38:
 		return ServiceOption{Accelerator: "L4", Variant: "gguf", ContextLength: 131072}
+	case ServiceTypeQwen4:
+		return ServiceOption{Accelerator: "L4", Variant: "gguf_iq4xs", ContextLength: 131072}
 	case ServiceTypeInkling2:
 		return ServiceOption{Accelerator: "A100", Variant: "sq20", ContextLength: 65536}
 	case ServiceTypeWhisper:
@@ -124,7 +130,7 @@ func defaultServiceOption(serviceType string) ServiceOption {
 func validateServiceConfig(serviceType, accelerator, variant string, ctxLen int) (ServiceOption, error) {
 	st := normalizeServiceType(serviceType)
 	if !validServiceType(st) {
-		return ServiceOption{}, errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、inkling2、whisper 或 upscaler")
+		return ServiceOption{}, errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、qwen4、inkling2、whisper 或 upscaler")
 	}
 
 	def := defaultServiceOption(st)
@@ -192,6 +198,29 @@ func validateServiceConfig(serviceType, accelerator, variant string, ctxLen int)
 		}
 		return ServiceOption{Accelerator: acc, Variant: v, ContextLength: ctxLen}, nil
 
+	case ServiceTypeQwen4:
+		if acc == "T4" {
+			return ServiceOption{}, errors.New("Qwen4-35B-A3B 需至少 L4 (22.5 GB) 显存与充裕内存以容纳 Engram 表与主干权重，不支持 T4 (15 GB)；请选用 L4、A100、H100 或 G4")
+		}
+		if v == "" {
+			v = def.Variant
+		}
+		switch v {
+		case "gguf_iq4xs", "gguf_q4xl", "gguf_q3xl", "strata":
+			// All 4 variants support L4, A100, H100, and G4.
+		default:
+			return ServiceOption{}, errors.New("Qwen4-35B-A3B 版本仅支持 gguf_iq4xs、gguf_q4xl、gguf_q3xl 或 strata")
+		}
+		if ctxLen == 0 {
+			ctxLen = def.ContextLength
+		}
+		switch ctxLen {
+		case 65536, 131072, 262144, 524288, 1048576:
+		default:
+			return ServiceOption{}, errors.New("Qwen4-35B-A3B 上下文长度仅支持 65K、131K、262K、524K 或 1M")
+		}
+		return ServiceOption{Accelerator: acc, Variant: v, ContextLength: ctxLen}, nil
+
 	case ServiceTypeInkling2:
 		if acc == "T4" {
 			return ServiceOption{}, errors.New("Inkling-2-Mini 需至少 16 GB+ 显存与充裕 KV 空间，不支持 T4 (15 GB)；请选用 L4 及以上 GPU")
@@ -250,6 +279,8 @@ func expectedServiceVersion(serviceType string) string {
 		return glm53Version
 	case ServiceTypeQwen38:
 		return qwen38Version
+	case ServiceTypeQwen4:
+		return qwen4Version
 	case ServiceTypeInkling2:
 		return inkling2Version
 	case ServiceTypeWhisper:
@@ -271,6 +302,8 @@ func serviceDisplayName(serviceType string) string {
 		return "GLM-5.3-Flash"
 	case ServiceTypeQwen38:
 		return "Qwen3.8-27B"
+	case ServiceTypeQwen4:
+		return "Qwen4-35B-A3B"
 	case ServiceTypeInkling2:
 		return "Inkling-2-Mini"
 	case ServiceTypeWhisper:
@@ -296,6 +329,17 @@ func serviceModelName(r ServiceRecord) string {
 			return "Qwen/Qwen3.8-27B"
 		}
 		return "Qwen3.8-27B-UD-Q4_K_M"
+	case ServiceTypeQwen4:
+		switch strings.ToLower(strings.TrimSpace(r.Variant)) {
+		case "gguf_q4xl":
+			return "Qwen4-35B-A3B-UD-Q4_K_XL"
+		case "gguf_q3xl":
+			return "Qwen4-35B-A3B-UD-Q3_K_XL"
+		case "strata":
+			return "qwen4-35b-a3b-strata"
+		default:
+			return "Qwen4-35B-A3B-UD-IQ4_XS"
+		}
 	case ServiceTypeInkling2:
 		switch strings.ToLower(strings.TrimSpace(r.Variant)) {
 		case "sq15":
@@ -327,6 +371,8 @@ func serviceSupervisorTemplate(serviceType string) string {
 		return "templates/glm53_supervisor.py"
 	case ServiceTypeQwen38:
 		return "templates/qwen38_supervisor.py"
+	case ServiceTypeQwen4:
+		return "templates/qwen4_supervisor.py"
 	case ServiceTypeInkling2:
 		return "templates/inkling2_supervisor.py"
 	case ServiceTypeWhisper:
@@ -357,6 +403,15 @@ func serviceDeployFiles(serviceType string) map[string]string {
 			"toybox_auth.py":      "templates/toybox_auth.py",
 			"llm_gateway.py":      "templates/llm_gateway.py",
 			"qwen_bf16_server.py": "templates/qwen_bf16_server.py",
+		}
+	case ServiceTypeQwen4:
+		return map[string]string{
+			"supervisor.py":      "templates/qwen4_supervisor.py",
+			"lock.json":          "templates/qwen4-lock.json",
+			"download.py":        "templates/toybox_download.py",
+			"studio_progress.py": "templates/studio_progress.py",
+			"toybox_auth.py":     "templates/toybox_auth.py",
+			"llm_gateway.py":     "templates/llm_gateway.py",
 		}
 	case ServiceTypeInkling2:
 		return map[string]string{
@@ -399,7 +454,7 @@ func serviceDeployFiles(serviceType string) map[string]string {
 
 func serviceAllowedLogKinds(serviceType string) map[string]bool {
 	switch normalizeServiceType(serviceType) {
-	case ServiceTypeGLM53, ServiceTypeQwen38, ServiceTypeInkling2:
+	case ServiceTypeGLM53, ServiceTypeQwen38, ServiceTypeQwen4, ServiceTypeInkling2:
 		return map[string]bool{
 			"deployment": true,
 			"engine":     true,
@@ -595,10 +650,75 @@ func serviceCatalogList() []ServiceSpec {
 			},
 		},
 		{
+			ID:            ServiceTypeQwen4,
+			Name:          "Qwen4-35B-A3B",
+			ShortTag:      "Q4",
+			Subtitle:      "Unsloth Dynamic v3.1 GGUF+MTP · Strata 0.2.25 q4_lite · 1M 上下文",
+			RequiresDrive: false,
+			Accelerators:  []string{"L4", "A100", "H100", "G4"},
+			DefaultGPU:    "L4",
+			Variants: []ServiceVariantSpec{
+				{ID: "gguf_iq4xs", Label: "Unsloth UD-IQ4_XS + Engram/MTP (20.5 GB 主干 · L4 推荐)", Description: "llama.cpp CUDA12 + SSD/RAM Engram 卸载 + 内嵌 MTP + 视觉", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4"},
+				{ID: "gguf_q4xl", Label: "Unsloth UD-Q4_K_XL + Engram/MTP (24.7 GB 主干 · A100+ 满血)", Description: "Unsloth 旗舰 4-bit（95.0% 综合精度），L4 自动启用 --moe-cache-mib", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100"},
+				{ID: "gguf_q3xl", Label: "Unsloth UD-Q3_K_XL + Engram/MTP (19.4 GB 主干 · 省显存长上下文)", Description: "3-bit 动态量化，L4 下可留出更多显存给 262K~524K 上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4"},
+				{ID: "strata", Label: "Strata 0.2.25 + PR #7774 (q4_lite + Q8 MTP · 1M 上下文)", Description: "基于 Strata v0.2.25 与 PR #7774 编译 q4_lite 引擎，支持 UD-Q4_K_M + Q8 MTP + CPU Vision", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100"},
+			},
+			ContextValues: []int{65536, 131072, 262144, 524288, 1048576},
+			DefaultCtx:    131072,
+			GPUMatrix: []ServiceGPUAdvice{
+				{
+					GPU:                "L4",
+					Fit:                "recommended",
+					Badge:              "性价比推荐 · UD-IQ4_XS",
+					RecommendedVariant: "gguf_iq4xs",
+					RecommendedContext: 131072,
+					Speed:              "Engram 表 (11.5 GB) 卸载至 CPU mmap，全层常驻 + 内嵌 MTP (depth=2) 提速 ~1.3x",
+					ContextSweetSpot:   "65K ~ 262K（仅 10 层 2-head 稀疏注意力，KV 极其省显存；UD-Q4_K_XL 自动启用 --moe-cache-mib）",
+					Summary:            "22.5 GB 显存配 Unsloth UD-IQ4_XS + mmproj + MTP 仅约 21.4 GB，CU 消耗低、响应快。",
+				},
+				{
+					GPU:                "A100",
+					Fit:                "recommended",
+					Badge:              "全速推荐 · UD-Q4_K_XL / Strata",
+					RecommendedVariant: "gguf_q4xl",
+					RecommendedContext: 262144,
+					Speed:              "Unsloth UD-Q4_K_XL + MTP 实测 A100 可达 ~216-219 tok/s；Strata q4_lite 支持 1M 长文并发",
+					ContextSweetSpot:   "131K ~ 524K（q8_0 KV 全层常驻不换出，Strata int8 KV 可轻松开到 1M）",
+					Summary:            "40 GB 显存完整容纳 UD-Q4_K_XL 主干、q8_0 KV 与 MTP；也适合首跑 Strata PR #7774（需约 3~5 分钟编译）。",
+				},
+				{
+					GPU:                "H100",
+					Fit:                "supported",
+					Badge:              "极速 · 1M 原生上下文",
+					RecommendedVariant: "strata",
+					RecommendedContext: 1048576,
+					Speed:              "Strata v0.2.25 q4_lite + Q8_0 MTP / Unsloth UD-Q4_K_XL 满带宽极速首字与长文吞吐",
+					ContextSweetSpot:   "262K ~ 1M 原生上下文无压力",
+					Summary:            "80 GB 显存配合 Strata q4_lite 与 Q8_0 MTP 边车可直开 1,048,576 上下文与高并发。",
+				},
+				{
+					GPU:                "G4",
+					Fit:                "supported",
+					Badge:              "96GB 极限长上下文",
+					RecommendedVariant: "strata",
+					RecommendedContext: 1048576,
+					Speed:              "Blackwell 96 GB 显存 + 176 GB RAM 全专家常驻 + 1M 原生上下文",
+					ContextSweetSpot:   "524K ~ 1M 长仓库代理（Agentic Coding）与长视频多模态任务",
+					Summary:            "显存与主机内存均极其充裕；日常代码对话 L4/A100 跑 GGUF 性价比更高。",
+				},
+			},
+			Logs: []ServiceLogSpec{
+				{ID: "deployment", Label: "部署"},
+				{ID: "engine", Label: "Strata / llama.cpp"},
+				{ID: "gateway", Label: "API 网关"},
+				{ID: "tunnel", Label: "网页连接"},
+			},
+		},
+		{
 			ID:            ServiceTypeInkling2,
 			Name:          "Inkling-2-Mini",
 			ShortTag:      "IK2",
-			Subtitle:      "Strata SQ-20/15 + DFlash2 · GGUF + DSpark · 视觉推理",
+			Subtitle:      "Strata 0.2.25 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理",
 			RequiresDrive: false,
 			Accelerators:  []string{"L4", "A100", "H100", "G4"},
 			DefaultGPU:    "A100",

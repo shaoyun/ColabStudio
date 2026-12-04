@@ -20,6 +20,7 @@ import toybox_auth
 import llm_gateway
 import glm53_supervisor
 import qwen38_supervisor
+import qwen4_supervisor
 import inkling2_supervisor
 
 
@@ -499,7 +500,12 @@ class Qwen38Tests(unittest.TestCase):
 
 class Inkling2Tests(unittest.TestCase):
     def test_build_strata_config_and_gateway_title(self):
-        packs = json.loads((ROOT_DIR / 'templates' / 'inkling2-lock.json').read_text(encoding='utf-8'))['strata']['packs']
+        lock_data = json.loads((ROOT_DIR / 'templates' / 'inkling2-lock.json').read_text(encoding='utf-8'))
+        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.25')
+        self.assertIn('strata-control-0.1.73', lock_data['strata']['control']['url'])
+        self.assertIn('strata-inkling-0.1.73', lock_data['strata']['engine_cuda12']['url'])
+        self.assertEqual(lock_data['llama_cpp']['fallback_tag'], 'b12977')
+        packs = lock_data['strata']['packs']
 
         cfg20 = inkling2_supervisor.build_strata_config(
             'sq20', 65536, '/content/strata_runtime/engine/strata-inkling', '/content/models/inkling2-mini-strata',
@@ -551,6 +557,79 @@ class Inkling2Tests(unittest.TestCase):
         qwen_src = (ROOT_DIR / 'templates' / 'qwen38_supervisor.py').read_text(encoding='utf-8')
         self.assertIn("installed_meta.get('version') != LOCK.get('version')", glm_src)
         self.assertGreaterEqual(qwen_src.count("installed_meta.get('version') != LOCK.get('version')"), 2)
+
+
+class Qwen4Tests(unittest.TestCase):
+    def test_qwen4_lock_and_planner(self):
+        lock_data = json.loads((ROOT_DIR / 'templates' / 'qwen4-lock.json').read_text(encoding='utf-8'))
+        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.25')
+        self.assertEqual(lock_data['strata']['pr_number'], 7774)
+        self.assertEqual(lock_data['llama_cpp']['fallback_tag'], 'b12977')
+        self.assertEqual(set(lock_data['gguf']['variants'].keys()), {'gguf_iq4xs', 'gguf_q4xl', 'gguf_q3xl'})
+        for fitem in lock_data['strata']['files']:
+            self.assertEqual(len(fitem['sha256']), 64)
+
+        # L4 (21.8 GB free) + UD-Q4_K_XL trunk (~24.0 GB) triggers --moe-cache-mib
+        tight_attempts = qwen4_supervisor.plan_gguf_attempts(131072, cur_free_gb=21.8, trunk_gb=24.0, has_mtp=True)
+        self.assertGreater(tight_attempts[0][2], 0)
+        self.assertTrue(tight_attempts[0][3])
+
+        # L4 (21.8 GB free) + UD-Q3_K_XL trunk (~19.0 GB) fits full layers + MTP
+        l4_attempts = qwen4_supervisor.plan_gguf_attempts(131072, cur_free_gb=21.8, trunk_gb=19.0, has_mtp=True)
+        self.assertEqual(l4_attempts[0][1:], (999, 0, True))
+
+        # A100 (38.0 GB free) + UD-Q4_K_XL trunk (24.0 GB) fits q8_0 KV + full layers + MTP
+        a100_attempts = qwen4_supervisor.plan_gguf_attempts(262144, cur_free_gb=38.0, trunk_gb=24.0, has_mtp=True)
+        self.assertEqual(a100_attempts[0], ('q8_0', 999, 0, True))
+
+        cmd = qwen4_supervisor.build_llama_server_cmd(
+            '/tmp/llama-server', '/tmp/qwen4.gguf', '/tmp/mmproj-BF16.gguf',
+            ctx_len=131072, kv_type='q4_0', ngl=999, moe_cache_mib=16384, use_mtp=True, port=8090,
+        )
+        for token in (
+            '--load-mode', 'mmap', '--lazy-mode', 'on',
+            '-ot', 'per_layer_token_embd=CPU',
+            '--spec-type', 'draft-mtp', '--spec-draft-n-max', '2',
+            '--moe-cache-mib', '16384', '--mmproj', '/tmp/mmproj-BF16.gguf',
+        ):
+            self.assertIn(token, cmd)
+
+        fallback_cmd = qwen4_supervisor.build_llama_server_cmd(
+            '/tmp/llama-server', '/tmp/qwen4.gguf', None,
+            ctx_len=131072, kv_type='q4_0', ngl=32, moe_cache_mib=0, use_mtp=False, port=8090,
+        )
+        self.assertNotIn('--moe-cache-mib', fallback_cmd)
+        self.assertNotIn('draft-mtp', fallback_cmd)
+        self.assertEqual(fallback_cmd[fallback_cmd.index('--spec-type') + 1], 'ngram-mod')
+
+    def test_qwen4_strata_config_and_gateway_title(self):
+        cfg = qwen4_supervisor.build_strata_config(
+            1048576,
+            '/content/strata_runtime/build-q4lite-sm80/strata',
+            '/content/models/qwen4-35b-a3b-strata',
+            '/content/models/qwen4-35b-a3b/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf',
+            mmproj_path='/content/models/qwen4-35b-a3b/mmproj-BF16.gguf',
+            vision_exe='/content/strata_runtime/build-vision/bin/strata-vision',
+            free_vram_gb=39.0,
+            lib_dirs=['/content/strata_runtime/control'],
+        )
+        self.assertEqual(cfg['arch'], 'qwen4exp')
+        self.assertEqual(cfg['model_name'], 'qwen4-35b-a3b-strata')
+        self.assertIn('--native-dense-gguf', cfg['args'])
+        self.assertIn('--ple-gguf', cfg['args'])
+        self.assertIn('--mtp', cfg['args'])
+        self.assertIn('--spec', cfg['args'])
+        self.assertIn('--kv-resident', cfg['args'])
+        self.assertEqual(cfg['args'][cfg['args'].index('--kv-resident') + 1], '20480')
+        self.assertEqual(cfg['vision']['gpu'], False)
+        self.assertEqual(cfg['env']['STRATA_PIPED_CONCURRENT'], '1')
+        self.assertEqual(llm_gateway._service_title({'service_type': 'qwen4'}), 'Qwen4-35B-A3B')
+
+        src = (ROOT_DIR / 'templates' / 'qwen4_supervisor.py').read_text(encoding='utf-8')
+        self.assertNotIn("'env': env", src)
+        self.assertIn("'ld_library_path':", src)
+        self.assertIn("os.path.realpath(downloaded)", src)
+        self.assertGreaterEqual(src.count("installed_meta.get('version') != LOCK.get('version')"), 2)
 
 
 class CodeReviewRegressionTests(unittest.TestCase):
@@ -688,7 +767,7 @@ class CodeReviewRegressionTests(unittest.TestCase):
                 else:
                     sys.modules[k] = old
 
-        for fname in ('toybox_supervisor.py', 'glm53_supervisor.py', 'qwen38_supervisor.py', 'inkling2_supervisor.py'):
+        for fname in ('toybox_supervisor.py', 'glm53_supervisor.py', 'qwen38_supervisor.py', 'qwen4_supervisor.py', 'inkling2_supervisor.py'):
             src = (ROOT_DIR / 'templates' / fname).read_text(encoding='utf-8')
             self.assertIn('_kill_proc_or_group', src, fname)
             self.assertIn('_should_restart_dead', src, fname)

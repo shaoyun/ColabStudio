@@ -1,6 +1,6 @@
 # 内置托管服务目录
 
-Colab Studio 当前内置 **6 类托管服务**，覆盖从多模态交互、本地大语言模型推理到语音转写与视频画质增强的常见 Colab GPU 工作负载。
+Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本地大语言模型推理到语音转写与视频画质增强的常见 Colab GPU 工作负载。
 
 ---
 
@@ -11,7 +11,8 @@ Colab Studio 当前内置 **6 类托管服务**，覆盖从多模态交互、本
 | `toybox` | **H3 Toybox** | MiniMax H3 角色交互与 ComfyUI 创作工作流 | 是（`drive.file`） | `L4` | `L4` / `A100` / `H100` / `G4` |
 | `glm53` | **GLM-5.3-Flash** | Project Maya（`sm_120`）高吞吐 EXL3 + DFlash2 推理 | 否 | `G4` | `G4` |
 | `qwen38` | **Qwen3.8-27B** | 多模态视觉/文本推理（GGUF + DFlash2 / BF16） | 否 | `L4`（随变体） | `L4` / `A100` / `H100` / `G4` |
-| `inkling2` | **Inkling-2-Mini** | 轻量长上下文文本/推理（Strata / GGUF） | 否 | `A100`（随变体） | `L4` / `A100` / `H100` / `G4` |
+| `qwen4` | **Qwen4-35B-A3B** | 35B/3B MoE + 1M 原生上下文推理（Unsloth GGUF / Strata 0.2.25 q4_lite） | 否 | `L4` | `L4` / `A100` / `H100` / `G4` |
+| `inkling2` | **Inkling-2-Mini** | 轻量长上下文文本/推理（Strata 0.2.25 / GGUF） | 否 | `A100`（随变体） | `L4` / `A100` / `H100` / `G4` |
 | `whisper` | **Faster-Whisper** | 音视频高精度语音转写服务与 Web UI | 否 | `T4` | `T4` / `L4` / `A100` / `H100` / `G4` |
 | `upscaler` | **视频超分修复** | Real-ESRGAN `SRVGGNetCompact` 实时流式超分 | 否 | `L4` | `T4` / `L4` / `A100` / `H100` / `G4` |
 
@@ -40,16 +41,26 @@ Colab Studio 当前内置 **6 类托管服务**，覆盖从多模态交互、本
 - **上下文档位**：`32768`、`65536`、`131072`（默认）、`262144`。
 - **对外接口**：OpenAI 与 Anthropic 双协议兼容。
 
-### 4. Inkling-2-Mini (`inkling2`)
+### 4. Qwen4-35B-A3B (`qwen4`)
+
+- **量化与引擎变体**（全部适配 `L4` / `A100` / `H100` / `G4`，免 Drive）：
+  - `gguf_iq4xs`（默认，L4 推荐）：Unsloth `UD-IQ4_XS`（20.5 GB 主干）+ `mmproj-BF16` + 11.52 GB Engram CPU mmap 按需卸载（`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`）+ 内嵌 `draft-mtp`（depth=2）。
+  - `gguf_q4xl`：Unsloth `UD-Q4_K_XL`（24.7 GB 主干），`A100`+ 全层常驻，`L4` 显存不足时自动开启 `--moe-cache-mib`。
+  - `gguf_q3xl`：Unsloth `UD-Q3_K_XL`（19.4 GB 主干），更省显存、适合 `L4` 高上下文。
+  - `strata`：基于 **Strata `v0.2.25`**（控制面 `0.1.73`）+ **PR #7774** 针对当前 GPU 架构编译 `q4_lite` 几何体，自动化拆分 `trunk40`、打包 `iq_pack --compat-bf16`、生成 40×256 `expert-profile.bin`、转换 `Q8_0` MTP 边车及可选 CPU `strata-vision`。
+- **上下文档位**：`65536`、`131072`（默认）、`262144`、`524288`、`1048576`（1M 原生）。
+- **对外接口**：OpenAI 与 Anthropic 双协议兼容，支持视觉图片与 Hybrid Thinking（`xhigh` / `high` / `low` / `off`）。
+
+### 5. Inkling-2-Mini (`inkling2`)
 
 - **量化变体**：
-  - `sq20`（默认）：Strata SQv2-20 + DFlash2，适配 `A100` / `H100` / `G4`（默认 `A100`）。
-  - `sq15`：Strata SQ-15，适配 `L4` / `A100` / `H100` / `G4`。
-  - `gguf`：Unsloth `UD-Q4_K_XL` + DSpark，适配 `L4` / `A100` / `H100` / `G4`。
+  - `sq20`（默认）：Strata `v0.2.25`（`0.1.73`）`SQv2-20` + `DFlash2`，适配 `A100` / `H100` / `G4`（默认 `A100`）。
+  - `sq15`：Strata `v0.2.25`（`0.1.73`）`SQ-15`，适配 `L4` / `A100` / `H100` / `G4`。
+  - `gguf`：Unsloth `UD-Q4_K_XL` + `DSpark`，适配 `L4` / `A100` / `H100` / `G4`。
 - **上下文档位**：`32768`、`65536`（默认）、`131072`、`262144`。
 - **对外接口**：OpenAI 与 Anthropic 双协议兼容，网关层会自动清理浏览器透传的 `Origin` / `Referer` 等请求头，保证隧道环境下 Strata 正常响应。
 
-### 5. Faster-Whisper (`whisper`)
+### 6. Faster-Whisper (`whisper`)
 
 - **模型变体**：`large-v3-turbo`（默认）、`large-v3`、`medium`。
 - **接口与功能**：
@@ -57,7 +68,7 @@ Colab Studio 当前内置 **6 类托管服务**，覆盖从多模态交互、本
   - 兼容 OpenAI Audio API：`POST /v1/audio/transcriptions`、`GET /v1/models`。
   - 支持输出格式：`json`、`verbose_json`、`srt`、`vtt`、`text`。
 
-### 6. 视频超分修复 (`upscaler`)
+### 7. 视频超分修复 (`upscaler`)
 
 - **超分模型**：Real-ESRGAN `SRVGGNetCompact`（支持 `x4v3` 默认模型与 `anime` 动漫模型）。
 - **流式管线**：解码 -> 超分推理 -> 视频重编码全程流式处理，不在云端磁盘落盘海量中间帧图片：
