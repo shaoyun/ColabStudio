@@ -501,8 +501,8 @@ class Qwen38Tests(unittest.TestCase):
 class Inkling2Tests(unittest.TestCase):
     def test_build_strata_config_and_gateway_title(self):
         lock_data = json.loads((ROOT_DIR / 'templates' / 'inkling2-lock.json').read_text(encoding='utf-8'))
-        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.26')
-        self.assertIn('strata-control-0.1.74.1', lock_data['strata']['control']['url'])
+        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.27')
+        self.assertIn('strata-control-0.1.74.4', lock_data['strata']['control']['url'])
         self.assertIn('strata-inkling-0.1.73', lock_data['strata']['engine_cuda12']['url'])
         self.assertEqual(lock_data['llama_cpp']['fallback_tag'], 'b12977')
         packs = lock_data['strata']['packs']
@@ -562,8 +562,8 @@ class Inkling2Tests(unittest.TestCase):
 class Qwen4Tests(unittest.TestCase):
     def test_qwen4_lock_and_planner(self):
         lock_data = json.loads((ROOT_DIR / 'templates' / 'qwen4-lock.json').read_text(encoding='utf-8'))
-        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.26')
-        self.assertIn('strata-control-0.1.74.1', lock_data['strata']['control']['url'])
+        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.27')
+        self.assertIn('strata-control-0.1.74.4', lock_data['strata']['control']['url'])
         self.assertIn('strata-q4-lite-0.1.74', lock_data['strata']['engine_cuda12']['url'])
         self.assertIn('strata-q4-lite-0.1.74', lock_data['strata']['engine_cuda13']['url'])
         self.assertEqual(lock_data['strata']['repo'], 'strata-engine/Qwen4-35B-A3B-Strata')

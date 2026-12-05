@@ -16,8 +16,8 @@ const (
 
 	glm53Version    = "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0"
 	qwen38Version   = "2d9571f8ce46e151f61c6499c99dee6079e1d610"
-	qwen4Version    = "e41f3637798568c4e0f7844bf14c217bbbe0f69e"
-	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a756626"
+	qwen4Version    = "e41f3637798568c4e0f7844bf14c217bbbe0f69f"
+	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a756627"
 	whisperVersion  = "7077686973706572303030303030303030303001"
 	upscalerVersion = "75707363616c6572303030303030303030303001"
 )
@@ -224,7 +224,7 @@ func validateServiceConfig(serviceType, accelerator, variant string, ctxLen int)
 			switch ctxLen {
 			case 65536, 131072, 262144, 524288:
 			case 1048576:
-				return ServiceOption{}, errors.New("Strata 0.2.26 的 .strata 档位最高支持 512K (524288) 上下文，如需 1M 请选用 Unsloth GGUF 变体")
+				return ServiceOption{}, errors.New("Strata 0.2.27 的 .strata 档位最高支持 512K (524288) 上下文，如需 1M 请选用 Unsloth GGUF 变体")
 			default:
 				return ServiceOption{}, errors.New("Qwen4-35B-A3B (.strata) 上下文长度仅支持 65K、131K、262K 或 512K")
 			}
@@ -673,14 +673,14 @@ func serviceCatalogList() []ServiceSpec {
 			ID:            ServiceTypeQwen4,
 			Name:          "Qwen4-35B-A3B",
 			ShortTag:      "Q4",
-			Subtitle:      "Strata 0.2.26 (q4_lite 三档 + MTP) · Unsloth GGUF 1M/视觉",
+			Subtitle:      "Strata 0.2.27 (q4_lite 三档 + MTP) · Unsloth GGUF 1M/视觉",
 			RequiresDrive: false,
 			Accelerators:  []string{"T4", "L4", "A100", "H100", "G4"},
 			DefaultGPU:    "L4",
 			Variants: []ServiceVariantSpec{
-				{ID: "strata_balanced", Label: "Strata 0.2.26 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)", Description: "官方 strata-q4-lite + PLE + MTP 无损提速（近无损甜点档，最高 512K，CUDA 暂不含识图）", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
-				{ID: "strata_ultra", Label: "Strata 0.2.26 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)", Description: "官方最高精度 .strata 档位，A100 40GB 全常驻并自动搭配 PLE-Q8_0", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 262144},
-				{ID: "strata_compact", Label: "Strata 0.2.26 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)", Description: "极致省显存/体积，15GB T4 即可完整加载（6GB 显卡起用），追求极致精度可选 Balanced/Ultra", Accelerators: []string{"T4", "L4", "A100", "H100", "G4"}, DefaultGPU: "T4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
+				{ID: "strata_balanced", Label: "Strata 0.2.27 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)", Description: "官方 strata-q4-lite + PLE + MTP 无损提速（近无损甜点档，最高 512K，CUDA 暂不含识图）", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
+				{ID: "strata_ultra", Label: "Strata 0.2.27 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)", Description: "官方最高精度 .strata 档位，A100 40GB 全常驻并自动搭配 PLE-Q8_0", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 262144},
+				{ID: "strata_compact", Label: "Strata 0.2.27 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)", Description: "极致省显存/体积，15GB T4 即可完整加载（6GB 显卡起用），追求极致精度可选 Balanced/Ultra", Accelerators: []string{"T4", "L4", "A100", "H100", "G4"}, DefaultGPU: "T4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
 				{ID: "gguf_iq4xs", Label: "Unsloth UD-IQ4_XS + Engram/MTP + 视觉 (20.5 GB · 1M 上下文)", Description: "llama.cpp CUDA12 + SSD/RAM Engram 卸载 + 内嵌 MTP + 视觉 + 1M 上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 131072},
 				{ID: "gguf_q4xl", Label: "Unsloth UD-Q4_K_XL + Engram/MTP + 视觉 (24.7 GB · 1M 上下文)", Description: "Unsloth 旗舰 4-bit + 视觉 + 1M 上下文，L4 自动启用 --moe-cache-mib", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 262144},
 				{ID: "gguf_q3xl", Label: "Unsloth UD-Q3_K_XL + Engram/MTP + 视觉 (19.4 GB · 1M 上下文)", Description: "3-bit 动态量化 + 视觉 + 1M 上下文，L4 下可留出更多显存给超长上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 131072},
@@ -750,7 +750,7 @@ func serviceCatalogList() []ServiceSpec {
 			ID:            ServiceTypeInkling2,
 			Name:          "Inkling-2-Mini",
 			ShortTag:      "IK2",
-			Subtitle:      "Strata 0.2.26 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理",
+			Subtitle:      "Strata 0.2.27 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理",
 			RequiresDrive: false,
 			Accelerators:  []string{"L4", "A100", "H100", "G4"},
 			DefaultGPU:    "A100",

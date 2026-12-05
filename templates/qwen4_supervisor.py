@@ -1,4 +1,4 @@
-"""ColabStudio-owned supervisor for Qwen4-35B-A3B (Strata v0.2.26 strata-q4-lite + Unsloth GGUF+Engram/MTP)."""
+"""ColabStudio-owned supervisor for Qwen4-35B-A3B (Strata v0.2.27 strata-q4-lite + Unsloth GGUF+Engram/MTP)."""
 import fcntl
 import hashlib
 import json
@@ -705,7 +705,7 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
     scfg = LOCK['strata']
     pinfo = scfg['packs'][variant]
     PROGRESS.set(phase='engine_setup')
-    update(message=f'Setting up Strata v0.2.26 strata-q4-lite ({pinfo["build"]})')
+    update(message=f'Setting up Strata v0.2.27 strata-q4-lite ({pinfo["build"]})')
     ensure_python_hf_deps()
     engine_exe, strata_py, server_py, lib_dirs, env, strata_changed = ensure_strata_q4lite_binaries()
 

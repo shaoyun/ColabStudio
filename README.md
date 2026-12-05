@@ -22,8 +22,8 @@
 | **H3 Toybox** (`toybox`) | MiniMax H3 + ComfyUI 交互与备份工作流 | 是 | `L4` | Web UI / 多路实时日志 |
 | **GLM-5.3-Flash** (`glm53`) | Project Maya (`sm_120`) EXL3 + DFlash2 推理 | 否 | `G4` | OpenAI + Anthropic |
 | **Qwen3.8-27B** (`qwen38`) | 多模态视觉/文本推理（GGUF / BF16） | 否 | `L4` | OpenAI + Anthropic |
-| **Qwen4-35B-A3B** (`qwen4`) | 35B/3B MoE 推理（Strata 0.2.26 `strata-q4-lite` 三档 512K / Unsloth GGUF+MTP 1M+视觉） | 否 | `L4` | OpenAI + Anthropic |
-| **Inkling-2-Mini** (`inkling2`) | 轻量长上下文推理（Strata 0.2.26 / GGUF） | 否 | `A100` | OpenAI + Anthropic |
+| **Qwen4-35B-A3B** (`qwen4`) | 35B/3B MoE 推理（Strata 0.2.27 `strata-q4-lite` 三档 512K / Unsloth GGUF+MTP 1M+视觉） | 否 | `L4` | OpenAI + Anthropic |
+| **Inkling-2-Mini** (`inkling2`) | 轻量长上下文推理（Strata 0.2.27 / GGUF） | 否 | `A100` | OpenAI + Anthropic |
 | **Faster-Whisper** (`whisper`) | 音视频高精度语音转写服务 | 否 | `T4` | Web UI + OpenAI Audio API |
 | **视频超分修复** (`upscaler`) | Real-ESRGAN `SRVGGNetCompact` 实时流式超分 | 否 | `L4` | Web UI + 异步任务与 Range 下载 |
 

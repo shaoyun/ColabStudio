@@ -11,8 +11,8 @@ Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本
 | `toybox` | **H3 Toybox** | MiniMax H3 角色交互与 ComfyUI 创作工作流 | 是（`drive.file`） | `L4` | `L4` / `A100` / `H100` / `G4` |
 | `glm53` | **GLM-5.3-Flash** | Project Maya（`sm_120`）高吞吐 EXL3 + DFlash2 推理 | 否 | `G4` | `G4` |
 | `qwen38` | **Qwen3.8-27B** | 多模态视觉/文本推理（GGUF + DFlash2 / BF16） | 否 | `L4`（随变体） | `L4` / `A100` / `H100` / `G4` |
-| `qwen4` | **Qwen4-35B-A3B** | 35B/3B MoE 推理（Strata 0.2.26 `strata-q4-lite` 三档 / Unsloth GGUF 1M+视觉） | 否 | `L4` | `T4` / `L4` / `A100` / `H100` / `G4` |
-| `inkling2` | **Inkling-2-Mini** | 轻量长上下文文本/推理（Strata 0.2.26 / GGUF） | 否 | `A100`（随变体） | `L4` / `A100` / `H100` / `G4` |
+| `qwen4` | **Qwen4-35B-A3B** | 35B/3B MoE 推理（Strata 0.2.27 `strata-q4-lite` 三档 / Unsloth GGUF 1M+视觉） | 否 | `L4` | `T4` / `L4` / `A100` / `H100` / `G4` |
+| `inkling2` | **Inkling-2-Mini** | 轻量长上下文文本/推理（Strata 0.2.27 / GGUF） | 否 | `A100`（随变体） | `L4` / `A100` / `H100` / `G4` |
 | `whisper` | **Faster-Whisper** | 音视频高精度语音转写服务与 Web UI | 否 | `T4` | `T4` / `L4` / `A100` / `H100` / `G4` |
 | `upscaler` | **视频超分修复** | Real-ESRGAN `SRVGGNetCompact` 实时流式超分 | 否 | `L4` | `T4` / `L4` / `A100` / `H100` / `G4` |
 
@@ -43,8 +43,8 @@ Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本
 
 ### 4. Qwen4-35B-A3B (`qwen4`)
 
-- **量化与引擎变体**（免 Drive，支持 Strata 0.2.26 与 Unsloth GGUF 双路线）：
-  - **Strata `v0.2.26`（控制面 `0.1.74.1` + 官方预编译 `strata-q4-lite-0.1.74`，免编译）**：对接 `strata-engine/Qwen4-35B-A3B-Strata` 官方仓库，自动搭配 `PLE-Q4`（11.52 GB，默认）或 `PLE-Q8_0`（21.76 GB，系统内存 `>= 60 GiB` 且磁盘充裕时自动升级），默认开启无损 `MTP.strata`（0.38 GB）投机加速，自动转换 HF tokenizer（`pre=qwen35`）；`.strata` 档位当前最高支持 **512K**（`524288`）上下文，Linux CUDA 版暂不含 `.strata` 识图。
+- **量化与引擎变体**（免 Drive，支持 Strata 0.2.27 与 Unsloth GGUF 双路线）：
+  - **Strata `v0.2.27`（控制面 `0.1.74.4` + 官方预编译 `strata-q4-lite-0.1.74`，免编译）**：对接 `strata-engine/Qwen4-35B-A3B-Strata` 官方仓库，自动搭配 `PLE-Q4`（11.52 GB，默认）或 `PLE-Q8_0`（21.76 GB，系统内存 `>= 60 GiB` 且磁盘充裕时自动升级），默认开启无损 `MTP.strata`（0.38 GB）投机加速，自动转换 HF tokenizer（`pre=qwen35`）；`.strata` 档位当前最高支持 **512K**（`524288`）上下文，Linux CUDA 版暂不含 `.strata` 识图。
     - `strata_balanced`（默认，L4+）：22.64 GB 主包，96.8% 一致率（高确定词改动 0.13%），日常甜点推荐。
     - `strata_ultra`（L4+，A100+ 推荐）：28.08 GB 主包，97.6% 一致率（高确定词改动 0.04%），`A100` 40GB 全常驻。
     - `strata_compact`（支持 **T4 15GB** 及以上）：11.49 GB 主包，89.3% 一致率，面向 T4 / 小显存环境秒开。
@@ -58,8 +58,8 @@ Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本
 ### 5. Inkling-2-Mini (`inkling2`)
 
 - **量化变体**：
-  - `sq20`（默认）：Strata `v0.2.26`（控制面 `0.1.74.1` / 引擎 `0.1.73`）`SQv2-20` + `DFlash2`，适配 `A100` / `H100` / `G4`（默认 `A100`）。
-  - `sq15`：Strata `v0.2.26`（控制面 `0.1.74.1` / 引擎 `0.1.73`）`SQ-15`，适配 `L4` / `A100` / `H100` / `G4`。
+  - `sq20`（默认）：Strata `v0.2.27`（控制面 `0.1.74.4` / 引擎 `0.1.73`）`SQv2-20` + `DFlash2`，适配 `A100` / `H100` / `G4`（默认 `A100`）。
+  - `sq15`：Strata `v0.2.27`（控制面 `0.1.74.4` / 引擎 `0.1.73`）`SQ-15`，适配 `L4` / `A100` / `H100` / `G4`。
   - `gguf`：Unsloth `UD-Q4_K_XL` + `DSpark`，适配 `L4` / `A100` / `H100` / `G4`。
 - **上下文档位**：`32768`、`65536`（默认）、`131072`、`262144`。
 - **对外接口**：OpenAI 与 Anthropic 双协议兼容，网关层会自动清理浏览器透传的 `Origin` / `Referer` 等请求头，保证隧道环境下 Strata 正常响应。

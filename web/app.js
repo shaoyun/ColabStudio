@@ -141,14 +141,14 @@ const SERVICE_CATALOG={
   logs:[['deployment','部署'],['engine','推理引擎'],['gateway','API 网关'],['tunnel','网页连接']]
  },
  qwen4:{
-  id:'qwen4',shortTag:'Q4',name:'Qwen4-35B-A3B',subtitle:'Strata 0.2.26 (q4_lite 三档 + MTP) · Unsloth GGUF 1M/视觉',requiresDrive:false,
+  id:'qwen4',shortTag:'Q4',name:'Qwen4-35B-A3B',subtitle:'Strata 0.2.27 (q4_lite 三档 + MTP) · Unsloth GGUF 1M/视觉',requiresDrive:false,
   defaultModelName:'qwen4-35b-a3b-balanced',
   accelerators:['T4','L4','A100','H100','G4'],defaultGPU:'L4',
   variantLabel:'量化与引擎',
   variants:[
-   {id:'strata_balanced',label:'Strata 0.2.26 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288],defaultContext:131072},
-   {id:'strata_ultra',label:'Strata 0.2.26 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',contextValues:[65536,131072,262144,524288],defaultContext:262144},
-   {id:'strata_compact',label:'Strata 0.2.26 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)',accelerators:['T4','L4','A100','H100','G4'],defaultGPU:'T4',contextValues:[65536,131072,262144,524288],defaultContext:131072},
+   {id:'strata_balanced',label:'Strata 0.2.27 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288],defaultContext:131072},
+   {id:'strata_ultra',label:'Strata 0.2.27 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',contextValues:[65536,131072,262144,524288],defaultContext:262144},
+   {id:'strata_compact',label:'Strata 0.2.27 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)',accelerators:['T4','L4','A100','H100','G4'],defaultGPU:'T4',contextValues:[65536,131072,262144,524288],defaultContext:131072},
    {id:'gguf_iq4xs',label:'Unsloth UD-IQ4_XS + Engram/MTP + 视觉 (20.5 GB · 1M 上下文)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288,1048576],defaultContext:131072},
    {id:'gguf_q4xl',label:'Unsloth UD-Q4_K_XL + Engram/MTP + 视觉 (24.7 GB · 1M 上下文)',accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',contextValues:[65536,131072,262144,524288,1048576],defaultContext:262144},
    {id:'gguf_q3xl',label:'Unsloth UD-Q3_K_XL + Engram/MTP + 视觉 (19.4 GB · 1M 上下文)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288,1048576],defaultContext:131072}
@@ -161,13 +161,13 @@ const SERVICE_CATALOG={
    {gpu:'H100',fit:'supported',badge:'旗舰 · Ultra 512K',recommendedVariant:'strata_ultra',recommendedContext:524288,speed:'Strata Ultra + PLE-Q8_0 + MTP 满带宽极速首字与长文吞吐',contextSweetSpot:'262K ~ 512K（或切 Unsloth UD-Q4_K_XL 跑 1M 上下文与视觉识图）',summary:'80 GB 显存全常驻 Ultra 与 512K int8 KV Cache 无压力。'},
    {gpu:'G4',fit:'supported',badge:'96GB 满血 · 1M / Ultra',recommendedVariant:'gguf_q4xl',recommendedContext:1048576,speed:'96 GB 显存 + 176 GB RAM 无压力运行 Unsloth 1M 原生上下文/视觉或 Strata Ultra 512K',contextSweetSpot:'512K ~ 1M 长仓库代理与长上下文多模态任务',summary:'显存与主机内存均极其充裕；若只需 512K 文本/代码，选用 Strata Ultra 即可；需要 1M 或识图请选 GGUF。'}
   ],
-  modelHint:'Strata 0.2.26 预编译 strata-q4-lite（免编译）：Compact/Balanced/Ultra + MTP 最高支持 512K（T4 可跑 Compact，A100+ 自动升 PLE-Q8_0，CUDA 暂不含识图）；需要 1M 上下文或识图请选 Unsloth GGUF。',
+  modelHint:'Strata 0.2.27 预编译 strata-q4-lite（免编译）：Compact/Balanced/Ultra + MTP 最高支持 512K（T4 可跑 Compact，A100+ 自动升 PLE-Q8_0，CUDA 暂不含识图）；需要 1M 上下文或识图请选 Unsloth GGUF。',
   deployDesc:'Strata 模式下载官方预编译 strata-q4-lite-0.1.74、三档 .strata 权重、PLE-Q4/Q8_0（60GB+ 内存自动选 Q8_0）与 MTP.strata 无损投机加速；GGUF 模式使用 llama.cpp CUDA 12（b12977+）+ Engram CPU mmap + mmproj 视觉 + 内嵌 MTP（最高 1M 上下文），全部免 Drive。',
   apiEndpoints:'支持 OpenAI (<code>/v1/chat/completions</code>、<code>/v1/models</code>) 与 Anthropic (<code>/v1/messages</code>)，支持 Hybrid Thinking（<code>xhigh</code>/<code>high</code>/<code>low</code>/<code>off</code>）；Unsloth GGUF 档位还支持视觉识图与 1M 上下文。API 接口仅使用独立 Token 鉴权。',
   logs:[['deployment','部署'],['engine','Strata / llama.cpp'],['gateway','API 网关'],['tunnel','网页连接']]
  },
  inkling2:{
-  id:'inkling2',shortTag:'IK2',name:'Inkling-2-Mini',subtitle:'Strata 0.2.26 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理',requiresDrive:false,
+  id:'inkling2',shortTag:'IK2',name:'Inkling-2-Mini',subtitle:'Strata 0.2.27 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理',requiresDrive:false,
   defaultModelName:'inkling-2-mini-sq-20',
   accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',
   variantLabel:'引擎与权重',
@@ -184,7 +184,7 @@ const SERVICE_CATALOG={
    {gpu:'G4',fit:'supported',badge:'96GB 极限长上下文',recommendedVariant:'sq20',recommendedContext:131072,speed:'Strata SQv2-20 与 GGUF+DSpark 均全速运行',contextSweetSpot:'131K ~ 262K 超长上下文余量充裕',summary:'适合极端长上下文场景；单路常规使用 A100 性价比更高。'}
   ],
   modelHint:'A100 80GB 选 Strata SQv2-20 极速最高；L4 选 Strata SQ-15 或 GGUF+DSpark，无需 Drive。',
-  deployDesc:'Strata 模式下载官方 Strata 0.2.26（控制面 0.1.74.1 / 引擎 0.1.73）与 SQv2-20/SQ-15 + Vision + DFlash2 权重；GGUF 模式使用官方 llama.cpp CUDA 12 + Unsloth UD-Q4_K_XL + mmproj + DSpark + ngram 查找，全部免 Drive。',
+  deployDesc:'Strata 模式下载官方 Strata 0.2.27（控制面 0.1.74.4 / 引擎 0.1.73）与 SQv2-20/SQ-15 + Vision + DFlash2 权重；GGUF 模式使用官方 llama.cpp CUDA 12 + Unsloth UD-Q4_K_XL + mmproj + DSpark + ngram 查找，全部免 Drive。',
   apiEndpoints:'支持 OpenAI (<code>/v1/chat/completions</code>、<code>/v1/models</code>) 与 Anthropic (<code>/v1/messages</code>)，支持视觉输入，API 接口仅使用独立 Token 鉴权。',
   logs:[['deployment','部署'],['engine','Strata / 推理引擎'],['gateway','API 网关'],['tunnel','网页连接']]
  },

@@ -1,5 +1,5 @@
 {
-  "version": "e41f3637798568c4e0f7844bf14c217bbbe0f69e",
+  "version": "e41f3637798568c4e0f7844bf14c217bbbe0f69f",
   "llama_cpp": {
     "fallback_tag": "b12977",
     "cuda_prefix": "ubuntu-cuda-12.",
@@ -7,10 +7,10 @@
     "fallback_cudart_sha256": "55bdcd57443b431f9397a7256dc9d292ceb9b001e452405be0d72662bc948964"
   },
   "strata": {
-    "release_tag": "v0.2.26",
+    "release_tag": "v0.2.27",
     "control": {
-      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74.1-linux-x86_64.tar.gz",
-      "sha256": "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd"
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.27/strata-control-0.1.74.4-linux-x86_64.tar.gz",
+      "sha256": "688077849b461c09fa8b0518ea5f19de28457af5a11cb88fc64f418411988cb7"
     },
     "engine_cuda12": {
       "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-q4-lite-0.1.74-linux-x86_64-cuda-cuda12.tar.gz",
