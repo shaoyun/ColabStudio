@@ -85,4 +85,5 @@ python3 scripts/test-telemetry.py
 python3 scripts/test-supervisor-upgrade.py
 python3 scripts/test-llm-services.py
 python3 scripts/test-tool-services.py
+python3 scripts/test-image-services.py
 ```

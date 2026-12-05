@@ -1,5 +1,5 @@
 {
-  "version": "e41f3637798568c4e0f7844bf14c217bbbe0f69f",
+  "version": "e41f3637798568c4e0f7844bf14c217bbbe0f6a1",
   "llama_cpp": {
     "fallback_tag": "b12977",
     "cuda_prefix": "ubuntu-cuda-12.",
@@ -67,6 +67,11 @@
       "file": "Qwen4-35B-A3B-MTP.strata",
       "size": 375226368,
       "sha256": "a88c15d27b271bb379ff03755c49bea761d5c17ec55ddb0b3ef36e1a3eebcbc2"
+    },
+    "loop": {
+      "file": "Qwen4-35B-A3B-Loop.safetensors",
+      "size": 147355424,
+      "sha256": "072faae7c344eaa807fa19c0e6c2a1d87bec7503452f5403be75d05e2210b7f2"
     },
     "tokenizer_files": [
       {

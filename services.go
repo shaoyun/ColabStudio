@@ -46,6 +46,7 @@ type ServiceRecord struct {
 	ServiceType    string                   `json:"serviceType,omitempty"`
 	Variant        string                   `json:"variant,omitempty"`
 	ContextLength  int                      `json:"contextLength,omitempty"`
+	LoopEnabled    bool                     `json:"loopEnabled,omitempty"`
 	ServicePresets map[string]ServiceOption `json:"servicePresets,omitempty"`
 	Accelerator    string                   `json:"accelerator,omitempty"`
 	AllocPolicy    AllocationPolicy         `json:"allocPolicy,omitempty"`
@@ -416,6 +417,9 @@ func normalizeRecord(r ServiceRecord) ServiceRecord {
 		if r.ContextLength == 0 {
 			r.ContextLength = def.ContextLength
 		}
+	}
+	if !variantSupportsLoop(r.ServiceType, r.Variant) {
+		r.LoopEnabled = false
 	}
 	return r
 }
@@ -1368,6 +1372,8 @@ func (m *serviceManager) setMachineType(value string, confirmed bool) error {
 		return errors.New("请确认后续定时启动将使用新的计费 GPU 类型")
 	}
 	r.Accelerator = opt.Accelerator
+	opt.LoopEnabled = r.LoopEnabled && variantSupportsLoop(r.ServiceType, opt.Variant)
+	r.LoopEnabled = opt.LoopEnabled
 	if r.ServicePresets == nil {
 		r.ServicePresets = map[string]ServiceOption{}
 	}
@@ -1382,7 +1388,7 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 	}
 	nextType := normalizeServiceType(input.ServiceType)
 	if !validServiceType(nextType) {
-		return errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、qwen4、inkling2、whisper 或 upscaler")
+		return errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、qwen4、inkling2、whisper、upscaler、h3image、qwenimage 或 zimage")
 	}
 	oldType := r.ServiceType
 	presets := maps.Clone(r.ServicePresets)
@@ -1393,11 +1399,13 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 		Accelerator:   r.Accelerator,
 		Variant:       r.Variant,
 		ContextLength: r.ContextLength,
+		LoopEnabled:   r.LoopEnabled,
 	}
 
 	targetAcc := strings.TrimSpace(input.Accelerator)
 	targetVar := strings.TrimSpace(input.Variant)
 	targetCtx := input.ContextLength
+	targetLoop := r.LoopEnabled
 	allocatedOnly := r.Runtime != "" && r.RemoteRoot == ""
 	if allocatedOnly {
 		if targetAcc != "" && !strings.EqualFold(targetAcc, r.Accelerator) {
@@ -1435,6 +1443,13 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 				targetCtx = def.ContextLength
 			}
 		}
+		if input.LoopEnabled != nil {
+			targetLoop = *input.LoopEnabled
+		} else if hasPreset {
+			targetLoop = preset.LoopEnabled
+		} else {
+			targetLoop = def.LoopEnabled
+		}
 	} else {
 		if targetAcc == "" {
 			targetAcc = r.Accelerator
@@ -1444,6 +1459,9 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 		}
 		if targetCtx == 0 {
 			targetCtx = r.ContextLength
+		}
+		if input.LoopEnabled != nil {
+			targetLoop = *input.LoopEnabled
 		}
 	}
 
@@ -1456,10 +1474,17 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 	if e != nil {
 		return e
 	}
+	if !variantSupportsLoop(nextType, opt.Variant) {
+		targetLoop = false
+	}
+	opt.LoopEnabled = targetLoop
 	if r.Rule.Enabled && (oldType != nextType || r.Accelerator != opt.Accelerator) && !input.Confirmed {
 		return errors.New("请确认后续定时启动将使用新的服务与计费 GPU 配置")
 	}
 	if _, oldErr := validateServiceConfig(oldType, oldOpt.Accelerator, oldOpt.Variant, oldOpt.ContextLength); oldErr == nil {
+		if !variantSupportsLoop(oldType, oldOpt.Variant) {
+			oldOpt.LoopEnabled = false
+		}
 		presets[oldType] = oldOpt
 	}
 	presets[nextType] = opt
@@ -1473,6 +1498,7 @@ func (m *serviceManager) setServiceConfig(input ServiceConfigInput) error {
 	r.Accelerator = opt.Accelerator
 	r.Variant = opt.Variant
 	r.ContextLength = opt.ContextLength
+	r.LoopEnabled = opt.LoopEnabled
 	if allocatedOnly {
 		r.Message = "已将当前 " + opt.Accelerator + " 实例绑定为 " + serviceDisplayName(nextType) + "，点击「部署并启动」开始安装"
 	} else {

@@ -106,11 +106,11 @@ func readProgressLog(p runtimeProxy, root, kind string) (string, error) {
 func parseLLMModelLoad(text, modelName string) ModelLoadStatus {
 	out := ModelLoadStatus{Phase: "loading", Requested: modelName}
 	low := strings.ToLower(text)
-	if strings.Contains(low, "outofmemoryerror") || strings.Contains(low, "cuda out of memory") {
+	if strings.Contains(low, "outofmemoryerror") || strings.Contains(low, "cuda out of memory") || strings.Contains(low, "load failed") {
 		out.Phase = "error"
 		return out
 	}
-	if strings.Contains(low, "server is listening") || strings.Contains(low, "application startup complete") || strings.Contains(low, "uvicorn running") || strings.Contains(low, "ready on") || strings.Contains(low, "model loaded") || strings.Contains(low, "serving") {
+	if strings.Contains(low, "server is listening") || strings.Contains(low, "application startup complete") || strings.Contains(low, "uvicorn running") || strings.Contains(low, "ready on") || strings.Contains(low, "model loaded") || strings.Contains(low, "model ready") || strings.Contains(low, "serving") {
 		out.Phase = "loaded"
 	}
 	return out
@@ -186,7 +186,7 @@ func (s *Studio) DeploymentProgress() (ServiceProgress, error) {
 	if st != ServiceTypeToybox {
 		modelLabel := serviceModelName(r)
 		logKind := "engine"
-		if st == ServiceTypeWhisper || st == ServiceTypeUpscaler {
+		if st == ServiceTypeWhisper || st == ServiceTypeUpscaler || st == ServiceTypeH3Image || st == ServiceTypeQwenImage || st == ServiceTypeZImage {
 			logKind = "gateway"
 		}
 		if owner.Stage == "online" && owner.Health {

@@ -378,6 +378,11 @@ func syncRemoteWebAccess(p runtimeProxy, r ServiceRecord, password, token string
 			"toybox_auth.py":     "templates/toybox_auth.py",
 			"upscaler_server.py": "templates/upscaler_server.py",
 		}
+	case ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage:
+		tplFiles = map[string]string{
+			"toybox_auth.py":  "templates/toybox_auth.py",
+			"image_server.py": "templates/image_server.py",
+		}
 	default:
 		tplFiles = map[string]string{
 			"toybox_auth.py": "templates/toybox_auth.py",
@@ -457,10 +462,14 @@ finally:
  frozen.unlink(missing_ok=True)
 `, string(path), isLLM, string(stagedJSON), string(owner), string(binding), procName)
 	if e = executeOwned(p, code); e != nil {
-		if st != ServiceTypeToybox {
+		switch st {
+		case ServiceTypeWhisper, ServiceTypeUpscaler, ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage:
+			return errors.New("鉴权配置未确认启用；服务可能变为忙碌或进程身份不明，请查看日志后重试。未重建机器")
+		case ServiceTypeToybox:
+			return errors.New("鉴权配置未确认启用；任务可能变为忙碌或进程身份不明，请查看日志后重试。未重建机器或重启 ComfyUI")
+		default:
 			return errors.New("鉴权配置未确认启用；服务可能变为忙碌或进程身份不明，请查看日志后重试。未重建机器或重启推理引擎")
 		}
-		return errors.New("鉴权配置未确认启用；任务可能变为忙碌或进程身份不明，请查看日志后重试。未重建机器或重启 ComfyUI")
 	}
 	return nil
 }

@@ -1,6 +1,6 @@
 # 内置托管服务目录
 
-Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本地大语言模型推理到语音转写与视频画质增强的常见 Colab GPU 工作负载。
+Colab Studio 当前内置 **10 类托管服务**，覆盖从多模态交互、本地大语言模型推理、语音转写、视频超分到原生 4K/2K 图像创作的常见 Colab GPU 工作负载。
 
 ---
 
@@ -15,6 +15,9 @@ Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本
 | `inkling2` | **Inkling-2-Mini** | 轻量长上下文文本/推理（Strata 0.2.27 / GGUF） | 否 | `A100`（随变体） | `L4` / `A100` / `H100` / `G4` |
 | `whisper` | **Faster-Whisper** | 音视频高精度语音转写服务与 Web UI | 否 | `T4` | `T4` / `L4` / `A100` / `H100` / `G4` |
 | `upscaler` | **视频超分修复** | Real-ESRGAN `SRVGGNetCompact` 实时流式超分 | 否 | `L4` | `T4` / `L4` / `A100` / `H100` / `G4` |
+| `h3image` | **MiniMax-H3-Image** | 33B · 6 步原生 4K (16MP) 文生图与多图指令修图 | 否 | `G4` | `L4` / `A100` / `H100` / `G4` |
+| `qwenimage` | **Qwen-Image-2.1** | 通义千问旗舰文生图与多图指令修图（30.9 GB BF16） | 否 | `A100` | `L4` / `A100` / `H100` / `G4` |
+| `zimage` | **Z-Image-Turbo** | 8 步极速写实生图与重绘（30.6 GB BF16） | 否 | `L4` | `L4` / `A100` / `H100` / `G4` |
 
 ---
 
@@ -44,13 +47,13 @@ Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本
 ### 4. Qwen4-35B-A3B (`qwen4`)
 
 - **量化与引擎变体**（免 Drive，支持 Strata 0.2.27 与 Unsloth GGUF 双路线）：
-  - **Strata `v0.2.27`（控制面 `0.1.74.4` + 官方预编译 `strata-q4-lite-0.1.74`，免编译）**：对接 `strata-engine/Qwen4-35B-A3B-Strata` 官方仓库，自动搭配 `PLE-Q4`（11.52 GB，默认）或 `PLE-Q8_0`（21.76 GB，系统内存 `>= 60 GiB` 且磁盘充裕时自动升级），默认开启无损 `MTP.strata`（0.38 GB）投机加速，自动转换 HF tokenizer（`pre=qwen35`）；`.strata` 档位当前最高支持 **512K**（`524288`）上下文，Linux CUDA 版暂不含 `.strata` 识图。
+  - **Strata `v0.2.27`（控制面 `0.1.74.4` + 官方预编译 `strata-q4-lite-0.1.74`，免编译）**：对接 `strata-engine/Qwen4-35B-A3B-Strata` 官方仓库，自动搭配 `PLE-Q4`（11.52 GB，默认）或 `PLE-Q8_0`（21.76 GB，系统内存 `>= 60 GiB` 且磁盘充裕时自动升级），默认开启无损 `MTP.strata`（0.38 GB）投机加速，并可选开启 **`Loop (2 steps)`**（147 MB，提升复杂编程/思考深度；开启后自动关闭 MTP 提速、生成速度约降 40%，仅思考模式生效），自动转换 HF tokenizer（`pre=qwen35`）；`.strata` 档位当前最高支持 **512K**（`524288`）上下文，Linux CUDA 版暂不含 `.strata` 识图。
     - `strata_balanced`（默认，L4+）：22.64 GB 主包，96.8% 一致率（高确定词改动 0.13%），日常甜点推荐。
     - `strata_ultra`（L4+，A100+ 推荐）：28.08 GB 主包，97.6% 一致率（高确定词改动 0.04%），`A100` 40GB 全常驻。
     - `strata_compact`（支持 **T4 15GB** 及以上）：11.49 GB 主包，89.3% 一致率，面向 T4 / 小显存环境秒开。
   - **Unsloth Dynamic v3.1 GGUF（`llama.cpp` `b12977+`，支持 1M 上下文 + 视觉识图，`L4`+）**：
-    - `gguf_iq4xs`（L4 推荐）：Unsloth `UD-IQ4_XS`（20.5 GB 主干）+ `mmproj-BF16` + 11.52 GB Engram CPU mmap 按需卸载（`--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU`）+ 内嵌 `draft-mtp`（depth=2）。
-    - `gguf_q4xl`：Unsloth `UD-Q4_K_XL`（24.7 GB 主干），`A100`+ 全层常驻，`L4` 显存不足时自动开启 `--moe-cache-mib`。
+    - `gguf_iq4xs`（L4 推荐）：Unsloth `UD-IQ4_XS`（20.5 GB 主干）+ `mmproj-BF16` + 11.52 GB Engram（A100/G4 显存充裕时全 GPU 常驻并启用 CUDA Graph，A100/L4 自动开启 `--no-mmproj-offload` 释放 ~1.24 GB 显存）+ 内嵌 `draft-mtp`（L4 `depth=2`，A100/G4 `depth=3` + `--spec-draft-p-min 0.50`）。
+    - `gguf_q4xl`：Unsloth `UD-Q4_K_XL`（24.7 GB 主干），**G4（96 GB）** 全显存常驻 Engram + `q8_0` KV（1M 无压力）+ `batch 4096`；**A100（40 GB）** 262K 下自动启用 `--no-mmproj-offload` 与 `q4_0` KV 让 Engram 全进显存提速；**L4** 自动开启 `--moe-cache-mib`。
     - `gguf_q3xl`：Unsloth `UD-Q3_K_XL`（19.4 GB 主干），更省显存、适合 `L4` 高上下文。
 - **上下文档位**：`.strata` 变体为 `65536`、`131072`（默认）、`262144`、`524288`（512K）；Unsloth GGUF 变体支持 `65536`、`131072`、`262144`、`524288`、`1048576`（1M 原生）。
 - **对外接口**：OpenAI 与 Anthropic 双协议兼容，支持 Hybrid Thinking（`xhigh` / `high` / `low` / `off`）；视觉图片输入请选用 Unsloth GGUF 变体。
@@ -80,6 +83,26 @@ Colab Studio 当前内置 **7 类托管服务**，覆盖从多模态交互、本
 - **接口与功能**：
   - 内置任务提交与预览 Web UI。
   - 任务 API：`POST /v1/upscale/jobs`、`GET /v1/upscale/jobs/{id}`、`GET /v1/upscale/jobs/{id}/download`（支持 HTTP `Range` 206 断点下载与视频拖动播放）。
+
+### 8. MiniMax-H3-Image (`h3image`)
+
+- **模型仓库**：`MiniMaxAI/MiniMax-H3-Image`（33B DiT + 32B VLM 编码器，共 27 个必需 safetensors 分片，约 `135.3 GB`）。
+- **共享编码器与模块化装载**：
+  - 仅拉取 ~35 MB Diffusers 模块化配置，跳过仓库内重复权重；若本机 `/content/models/MiniMaxAI/MiniMax-H3/{FL2VA,Ref2VA}` 或 Drive 目录已存在 14 个 `text_encoder` 分片，自动零拷贝软链复用（节省约 **66.7 GB**）。
+  - 在 `G4`（96 GB VRAM + 176 GB RAM）/ High-RAM `H100` 上自动启用官方 `ComponentsManager(enable_auto_cpu_offload)`；在 `A100` / `L4` 上自动降级 Diffusers `leaf_level` 分组/NVMe 卸载与 `vae.enable_tiling()`。
+- **推理与接口**：固定 6 步 PDD 蒸馏原生出图（默认 `2048×2048`，支持原生 16MP `4096×4096` 等 4K 画幅与 1~2 张参考图 `<Picture 1>`/`<Picture 2>` 修图），内置中文 Web UI 与 OpenAI Images API（`GET /v1/models`、`POST /v1/images/generations`、`POST /v1/images/edits`、`GET /v1/images/files/{filename}`）。
+
+### 9. Qwen-Image-2.1 (`qwenimage`)
+
+- **模型仓库**：`Qwen/Qwen-Image-2.1`（7 个 safetensors 分片，约 `30.9 GB` BF16）。
+- **推理引擎**：DiffSynth `QwenImage21Pipeline`（支持高清文生图、双语排版及 1~2 张参考图自然语言指令修图/融合）；`A100` / `G4` / `H100` 全显存常驻，`L4` 自动分层显存管理，默认 40 步。
+- **接口与功能**：内置中文生图与画廊 Web UI + OpenAI `/v1/images/generations` & `/v1/images/edits`（支持 multipart 多图上传及 JSON base64）。
+
+### 10. Z-Image-Turbo (`zimage`)
+
+- **模型仓库**：`Tongyi-MAI/Z-Image-Turbo`（7 个 safetensors 分片，约 `30.6 GB` BF16）。
+- **推理引擎**：DiffSynth `ZImagePipeline`（8 步极速蒸馏文生图与可调 `denoising_strength` 图生图重绘）；`L4` 即可高性价比运行，`A100` / `G4` 全显存秒级连抽。
+- **接口与功能**：内置中文生图工作台 Web UI + OpenAI `/v1/images/generations` & `/v1/images/edits`。
 
 ---
 

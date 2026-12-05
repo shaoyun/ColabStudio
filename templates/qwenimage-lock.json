@@ -1,0 +1,23 @@
+{
+  "version": "7177656e696d6167653030303030303030303001",
+  "service_type": "qwenimage",
+  "repo": "Qwen/Qwen-Image-2.1",
+  "engine": "diffsynth_qwen_image_21",
+  "approx_size_gb": 30.9,
+  "min_vram_gib": 20.0,
+  "min_disk_gib": 36,
+  "files": [
+    "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+    "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+    "text_encoder/model-00001-of-00004.safetensors",
+    "text_encoder/model-00002-of-00004.safetensors",
+    "text_encoder/model-00003-of-00004.safetensors",
+    "text_encoder/model-00004-of-00004.safetensors",
+    "vae/diffusion_pytorch_model.safetensors"
+  ],
+  "cloudflared": {
+    "version": "2026.11.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.11.0/cloudflared-linux-amd64",
+    "sha256": "51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+  }
+}

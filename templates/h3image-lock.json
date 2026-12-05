@@ -1,0 +1,63 @@
+{
+  "version": "6833696d61676530303030303030303030303001",
+  "service_type": "h3image",
+  "repo": "MiniMaxAI/MiniMax-H3-Image",
+  "engine": "diffusers_modular",
+  "approx_size_gb": 135.3,
+  "min_vram_gib": 22.0,
+  "min_disk_gib": 72,
+  "config_patterns": [
+    "modular_model_index.json",
+    "pdd_config.json",
+    "scheduler/*",
+    "tokenizer/*",
+    "processor/*",
+    "text_encoder/*.json",
+    "text_encoder/*.txt",
+    "transformer_diffusers/*.json",
+    "vae_diffusers/*.json"
+  ],
+  "required_config_markers": [
+    "modular_model_index.json",
+    "transformer_diffusers/config.json",
+    "vae_diffusers/config.json",
+    "text_encoder/config.json",
+    "scheduler/scheduler_config.json",
+    "tokenizer/tokenizer_config.json",
+    "processor/preprocessor_config.json"
+  ],
+  "files": [
+    "transformer_diffusers/diffusion_pytorch_model-00001-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00002-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00003-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00004-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00005-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00006-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00007-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00008-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00009-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00010-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00011-of-00012.safetensors",
+    "transformer_diffusers/diffusion_pytorch_model-00012-of-00012.safetensors",
+    "text_encoder/model-00001-of-00014.safetensors",
+    "text_encoder/model-00002-of-00014.safetensors",
+    "text_encoder/model-00003-of-00014.safetensors",
+    "text_encoder/model-00004-of-00014.safetensors",
+    "text_encoder/model-00005-of-00014.safetensors",
+    "text_encoder/model-00006-of-00014.safetensors",
+    "text_encoder/model-00007-of-00014.safetensors",
+    "text_encoder/model-00008-of-00014.safetensors",
+    "text_encoder/model-00009-of-00014.safetensors",
+    "text_encoder/model-00010-of-00014.safetensors",
+    "text_encoder/model-00011-of-00014.safetensors",
+    "text_encoder/model-00012-of-00014.safetensors",
+    "text_encoder/model-00013-of-00014.safetensors",
+    "text_encoder/model-00014-of-00014.safetensors",
+    "vae_diffusers/diffusion_pytorch_model.safetensors"
+  ],
+  "cloudflared": {
+    "version": "2026.11.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.11.0/cloudflared-linux-amd64",
+    "sha256": "51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+  }
+}

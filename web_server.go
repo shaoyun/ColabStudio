@@ -995,6 +995,7 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 		Accelerator    string `json:"accelerator"`
 		Variant        string `json:"variant"`
 		ContextLength  int    `json:"contextLength"`
+		LoopEnabled    *bool  `json:"loopEnabled"`
 		Wait           bool   `json:"wait"`
 		TimeoutSeconds int    `json:"timeoutSeconds"`
 	}
@@ -1003,7 +1004,7 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	st := srv.studio.ServiceStatus()
-	hasConfigFields := strings.TrimSpace(req.ServiceType) != "" || strings.TrimSpace(req.Variant) != "" || req.ContextLength > 0
+	hasConfigFields := strings.TrimSpace(req.ServiceType) != "" || strings.TrimSpace(req.Variant) != "" || req.ContextLength > 0 || req.LoopEnabled != nil
 	if hasConfigFields {
 		nextType := st.ServiceType
 		if strings.TrimSpace(req.ServiceType) != "" {
@@ -1021,7 +1022,7 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 		if targetCtx == 0 {
 			targetCtx = st.ContextLength
 		}
-		needsSave := nextType != st.ServiceType
+		needsSave := nextType != st.ServiceType || (req.LoopEnabled != nil && *req.LoopEnabled != st.LoopEnabled)
 		if !needsSave {
 			if opt, err := validateServiceConfig(nextType, targetAcc, targetVar, targetCtx); err != nil {
 				needsSave = true
@@ -1035,6 +1036,7 @@ func (srv *webServer) handleToyboxStart(w http.ResponseWriter, r *http.Request) 
 				Accelerator:   req.Accelerator,
 				Variant:       req.Variant,
 				ContextLength: req.ContextLength,
+				LoopEnabled:   req.LoopEnabled,
 				Confirmed:     true,
 			}); err != nil {
 				writeJSONError(w, http.StatusConflict, err.Error())

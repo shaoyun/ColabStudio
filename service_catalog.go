@@ -11,21 +11,28 @@ const (
 	ServiceTypeQwen38   = "qwen38"
 	ServiceTypeQwen4    = "qwen4"
 	ServiceTypeInkling2 = "inkling2"
-	ServiceTypeWhisper  = "whisper"
-	ServiceTypeUpscaler = "upscaler"
+	ServiceTypeWhisper   = "whisper"
+	ServiceTypeUpscaler  = "upscaler"
+	ServiceTypeH3Image   = "h3image"
+	ServiceTypeQwenImage = "qwenimage"
+	ServiceTypeZImage    = "zimage"
 
-	glm53Version    = "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0"
-	qwen38Version   = "2d9571f8ce46e151f61c6499c99dee6079e1d610"
-	qwen4Version    = "e41f3637798568c4e0f7844bf14c217bbbe0f69f"
-	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a756627"
-	whisperVersion  = "7077686973706572303030303030303030303001"
-	upscalerVersion = "75707363616c6572303030303030303030303001"
+	glm53Version     = "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0"
+	qwen38Version    = "2d9571f8ce46e151f61c6499c99dee6079e1d610"
+	qwen4Version     = "e41f3637798568c4e0f7844bf14c217bbbe0f6a1"
+	inkling2Version  = "5623ceb47d7a01db827460ce1c23e7818a756627"
+	whisperVersion   = "7077686973706572303030303030303030303001"
+	upscalerVersion  = "75707363616c6572303030303030303030303001"
+	h3ImageVersion   = "6833696d61676530303030303030303030303001"
+	qwenImageVersion = "7177656e696d6167653030303030303030303001"
+	zImageVersion    = "7a696d6167653030303030303030303030303001"
 )
 
 type ServiceOption struct {
 	Accelerator   string `json:"accelerator,omitempty"`
 	Variant       string `json:"variant,omitempty"`
 	ContextLength int    `json:"contextLength,omitempty"`
+	LoopEnabled   bool   `json:"loopEnabled,omitempty"`
 }
 
 type ServiceConfigInput struct {
@@ -33,6 +40,7 @@ type ServiceConfigInput struct {
 	Accelerator   string `json:"accelerator,omitempty"`
 	Variant       string `json:"variant,omitempty"`
 	ContextLength int    `json:"contextLength,omitempty"`
+	LoopEnabled   *bool  `json:"loopEnabled,omitempty"`
 	Confirmed     bool   `json:"confirmed,omitempty"`
 }
 
@@ -44,6 +52,7 @@ type ServiceVariantSpec struct {
 	DefaultGPU    string   `json:"defaultGPU"`
 	ContextValues []int    `json:"contextValues,omitempty"`
 	DefaultCtx    int      `json:"defaultContext,omitempty"`
+	SupportsLoop  bool     `json:"supportsLoop,omitempty"`
 }
 
 type ServiceLogSpec struct {
@@ -94,6 +103,12 @@ func normalizeServiceType(value string) string {
 		return ServiceTypeWhisper
 	case ServiceTypeUpscaler, "realesrgan", "real-esrgan", "video-upscaler", "upscale":
 		return ServiceTypeUpscaler
+	case ServiceTypeH3Image, "h3-image", "h3_image", "minimax-h3-image", "minimax_h3_image", "minimaxai/minimax-h3-image":
+		return ServiceTypeH3Image
+	case ServiceTypeQwenImage, "qwen-image", "qwen_image", "qwen-image-2.1", "qwen_image_21", "qwen/qwen-image-2.1":
+		return ServiceTypeQwenImage
+	case ServiceTypeZImage, "z-image", "z_image", "z-image-turbo", "z_image_turbo", "tongyi-mai/z-image-turbo":
+		return ServiceTypeZImage
 	default:
 		return strings.ToLower(strings.TrimSpace(value))
 	}
@@ -101,7 +116,19 @@ func normalizeServiceType(value string) string {
 
 func validServiceType(value string) bool {
 	switch normalizeServiceType(value) {
-	case ServiceTypeToybox, ServiceTypeGLM53, ServiceTypeQwen38, ServiceTypeQwen4, ServiceTypeInkling2, ServiceTypeWhisper, ServiceTypeUpscaler:
+	case ServiceTypeToybox, ServiceTypeGLM53, ServiceTypeQwen38, ServiceTypeQwen4, ServiceTypeInkling2, ServiceTypeWhisper, ServiceTypeUpscaler, ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage:
+		return true
+	default:
+		return false
+	}
+}
+
+func variantSupportsLoop(serviceType, variant string) bool {
+	if normalizeServiceType(serviceType) != ServiceTypeQwen4 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(variant)) {
+	case "strata_compact", "strata_balanced", "strata_ultra", "strata":
 		return true
 	default:
 		return false
@@ -122,6 +149,12 @@ func defaultServiceOption(serviceType string) ServiceOption {
 		return ServiceOption{Accelerator: "T4", Variant: "large-v3-turbo"}
 	case ServiceTypeUpscaler:
 		return ServiceOption{Accelerator: "L4", Variant: "x4v3"}
+	case ServiceTypeH3Image:
+		return ServiceOption{Accelerator: "G4"}
+	case ServiceTypeQwenImage:
+		return ServiceOption{Accelerator: "A100"}
+	case ServiceTypeZImage:
+		return ServiceOption{Accelerator: "L4"}
 	default:
 		return ServiceOption{Accelerator: "L4"}
 	}
@@ -130,7 +163,7 @@ func defaultServiceOption(serviceType string) ServiceOption {
 func validateServiceConfig(serviceType, accelerator, variant string, ctxLen int) (ServiceOption, error) {
 	st := normalizeServiceType(serviceType)
 	if !validServiceType(st) {
-		return ServiceOption{}, errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、qwen4、inkling2、whisper 或 upscaler")
+		return ServiceOption{}, errors.New("不支持的服务类型，请选择 toybox、glm53、qwen38、qwen4、inkling2、whisper、upscaler、h3image、qwenimage 或 zimage")
 	}
 
 	def := defaultServiceOption(st)
@@ -285,6 +318,24 @@ func validateServiceConfig(serviceType, accelerator, variant string, ctxLen int)
 			return ServiceOption{}, errors.New("视频超分模型仅支持 x4v3（通用修复）或 anime（动漫清晰）")
 		}
 		return ServiceOption{Accelerator: acc, Variant: v}, nil
+
+	case ServiceTypeH3Image:
+		if acc == "T4" {
+			return ServiceOption{}, errors.New("MiniMax-H3-Image (33B · 4K) 需要至少 22 GB 显存，不支持 T4；请选用 L4、A100、H100 或 G4（推荐）")
+		}
+		return ServiceOption{Accelerator: acc}, nil
+
+	case ServiceTypeQwenImage:
+		if acc == "T4" {
+			return ServiceOption{}, errors.New("Qwen-Image-2.1 需要至少 20 GB+ 显存与充裕编码空间，不支持 T4；请选用 L4、A100（推荐）、H100 或 G4")
+		}
+		return ServiceOption{Accelerator: acc}, nil
+
+	case ServiceTypeZImage:
+		if acc == "T4" {
+			return ServiceOption{}, errors.New("Z-Image-Turbo 需要至少 20 GB+ 显存（约 30.6 GB BF16 权重），不支持 T4；请选用 L4（推荐）、A100、H100 或 G4")
+		}
+		return ServiceOption{Accelerator: acc}, nil
 	}
 	return def, nil
 }
@@ -303,6 +354,12 @@ func expectedServiceVersion(serviceType string) string {
 		return whisperVersion
 	case ServiceTypeUpscaler:
 		return upscalerVersion
+	case ServiceTypeH3Image:
+		return h3ImageVersion
+	case ServiceTypeQwenImage:
+		return qwenImageVersion
+	case ServiceTypeZImage:
+		return zImageVersion
 	default:
 		return toyboxVersion
 	}
@@ -326,6 +383,12 @@ func serviceDisplayName(serviceType string) string {
 		return "Faster-Whisper"
 	case ServiceTypeUpscaler:
 		return "视频超分修复"
+	case ServiceTypeH3Image:
+		return "MiniMax-H3-Image"
+	case ServiceTypeQwenImage:
+		return "Qwen-Image-2.1"
+	case ServiceTypeZImage:
+		return "Z-Image-Turbo"
 	default:
 		return "H3 Toybox"
 	}
@@ -380,6 +443,12 @@ func serviceModelName(r ServiceRecord) string {
 			return "realesr-animevideov3"
 		}
 		return "realesr-general-x4v3"
+	case ServiceTypeH3Image:
+		return "MiniMaxAI/MiniMax-H3-Image"
+	case ServiceTypeQwenImage:
+		return "Qwen/Qwen-Image-2.1"
+	case ServiceTypeZImage:
+		return "Tongyi-MAI/Z-Image-Turbo"
 	default:
 		return "MiniMaxAI/MiniMax-H3"
 	}
@@ -399,6 +468,8 @@ func serviceSupervisorTemplate(serviceType string) string {
 		return "templates/whisper_supervisor.py"
 	case ServiceTypeUpscaler:
 		return "templates/upscaler_supervisor.py"
+	case ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage:
+		return "templates/image_supervisor.py"
 	default:
 		return "templates/toybox_supervisor.py"
 	}
@@ -458,6 +529,33 @@ func serviceDeployFiles(serviceType string) map[string]string {
 			"toybox_auth.py":     "templates/toybox_auth.py",
 			"upscaler_server.py": "templates/upscaler_server.py",
 		}
+	case ServiceTypeH3Image:
+		return map[string]string{
+			"supervisor.py":      "templates/image_supervisor.py",
+			"lock.json":          "templates/h3image-lock.json",
+			"download.py":        "templates/toybox_download.py",
+			"studio_progress.py": "templates/studio_progress.py",
+			"toybox_auth.py":     "templates/toybox_auth.py",
+			"image_server.py":    "templates/image_server.py",
+		}
+	case ServiceTypeQwenImage:
+		return map[string]string{
+			"supervisor.py":      "templates/image_supervisor.py",
+			"lock.json":          "templates/qwenimage-lock.json",
+			"download.py":        "templates/toybox_download.py",
+			"studio_progress.py": "templates/studio_progress.py",
+			"toybox_auth.py":     "templates/toybox_auth.py",
+			"image_server.py":    "templates/image_server.py",
+		}
+	case ServiceTypeZImage:
+		return map[string]string{
+			"supervisor.py":      "templates/image_supervisor.py",
+			"lock.json":          "templates/zimage-lock.json",
+			"download.py":        "templates/toybox_download.py",
+			"studio_progress.py": "templates/studio_progress.py",
+			"toybox_auth.py":     "templates/toybox_auth.py",
+			"image_server.py":    "templates/image_server.py",
+		}
 	default:
 		files := map[string]string{
 			"supervisor.py":      "templates/toybox_supervisor.py",
@@ -481,7 +579,7 @@ func serviceAllowedLogKinds(serviceType string) map[string]bool {
 			"gateway":    true,
 			"tunnel":     true,
 		}
-	case ServiceTypeWhisper, ServiceTypeUpscaler:
+	case ServiceTypeWhisper, ServiceTypeUpscaler, ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage:
 		return map[string]bool{
 			"deployment": true,
 			"gateway":    true,
@@ -678,9 +776,9 @@ func serviceCatalogList() []ServiceSpec {
 			Accelerators:  []string{"T4", "L4", "A100", "H100", "G4"},
 			DefaultGPU:    "L4",
 			Variants: []ServiceVariantSpec{
-				{ID: "strata_balanced", Label: "Strata 0.2.27 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)", Description: "官方 strata-q4-lite + PLE + MTP 无损提速（近无损甜点档，最高 512K，CUDA 暂不含识图）", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
-				{ID: "strata_ultra", Label: "Strata 0.2.27 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)", Description: "官方最高精度 .strata 档位，A100 40GB 全常驻并自动搭配 PLE-Q8_0", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 262144},
-				{ID: "strata_compact", Label: "Strata 0.2.27 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)", Description: "极致省显存/体积，15GB T4 即可完整加载（6GB 显卡起用），追求极致精度可选 Balanced/Ultra", Accelerators: []string{"T4", "L4", "A100", "H100", "G4"}, DefaultGPU: "T4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
+				{ID: "strata_balanced", Label: "Strata 0.2.27 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)", Description: "官方 strata-q4-lite + PLE + MTP 无损提速（可选开启 Loop 2 steps 深度思考，最高 512K，CUDA 暂不含识图）", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072, SupportsLoop: true},
+				{ID: "strata_ultra", Label: "Strata 0.2.27 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)", Description: "官方最高精度 .strata 档位，A100 40GB 全常驻并自动搭配 PLE-Q8_0（可选 Loop 2 steps）", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 262144, SupportsLoop: true},
+				{ID: "strata_compact", Label: "Strata 0.2.27 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)", Description: "极致省显存/体积，15GB T4 即可完整加载（可选 Loop 2 steps），追求极致精度可选 Balanced/Ultra", Accelerators: []string{"T4", "L4", "A100", "H100", "G4"}, DefaultGPU: "T4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072, SupportsLoop: true},
 				{ID: "gguf_iq4xs", Label: "Unsloth UD-IQ4_XS + Engram/MTP + 视觉 (20.5 GB · 1M 上下文)", Description: "llama.cpp CUDA12 + SSD/RAM Engram 卸载 + 内嵌 MTP + 视觉 + 1M 上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 131072},
 				{ID: "gguf_q4xl", Label: "Unsloth UD-Q4_K_XL + Engram/MTP + 视觉 (24.7 GB · 1M 上下文)", Description: "Unsloth 旗舰 4-bit + 视觉 + 1M 上下文，L4 自动启用 --moe-cache-mib", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 262144},
 				{ID: "gguf_q3xl", Label: "Unsloth UD-Q3_K_XL + Engram/MTP + 视觉 (19.4 GB · 1M 上下文)", Description: "3-bit 动态量化 + 视觉 + 1M 上下文，L4 下可留出更多显存给超长上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 131072},
@@ -711,12 +809,12 @@ func serviceCatalogList() []ServiceSpec {
 				{
 					GPU:                "A100",
 					Fit:                "recommended",
-					Badge:              "全速推荐 · Ultra / PLE-Q8",
+					Badge:              "全速推荐 · Ultra / 全 GPU Engram",
 					RecommendedVariant: "strata_ultra",
 					RecommendedContext: 262144,
-					Speed:              "40 GB 显存全常驻 Strata Ultra (28.08 GB, 97.6%) + MTP，83 GB 内存自动升级 PLE-Q8_0 (21.76 GB)",
-					ContextSweetSpot:   "131K ~ 512K（或切 Unsloth UD-Q4_K_XL 跑 1M 上下文与视觉识图）",
-					Summary:            "高一致率与低 CU 成本的黄金组合，Ultra 全权重驻留显存且 PLE 自动升至 Q8_0 高精度表。",
+					Speed:              "Strata Ultra (97.6%) + PLE-Q8_0 常驻（可选 Loop 2 steps），或 Unsloth UD-Q4_K_XL @ 262K 自动全 GPU Engram + --no-mmproj-offload + MTP×3",
+					ContextSweetSpot:   "131K ~ 512K（需 1M 或识图选 Unsloth GGUF；与 G4 仅差 ~1.8 CU/h，长上下文首选 G4）",
+					Summary:            "40 GB 显存下 Strata Ultra 全常驻且 PLE 升级 Q8_0；GGUF 通过卸载 mmproj 腾出 1.24 GB 稳装全 GPU Engram 与 CUDA Graph。",
 				},
 				{
 					GPU:                "H100",
@@ -730,13 +828,13 @@ func serviceCatalogList() []ServiceSpec {
 				},
 				{
 					GPU:                "G4",
-					Fit:                "supported",
-					Badge:              "96GB 满血 · 1M / Ultra",
+					Fit:                "recommended",
+					Badge:              "同成本强推荐 · 96GB 全显存 1M",
 					RecommendedVariant: "gguf_q4xl",
 					RecommendedContext: 1048576,
-					Speed:              "96 GB 显存 + 176 GB RAM 无压力运行 Unsloth 1M 原生上下文/视觉或 Strata Ultra 512K",
-					ContextSweetSpot:   "512K ~ 1M 长仓库代理与长上下文多模态任务",
-					Summary:            "显存与主机内存均极其充裕；若只需 512K 文本/代码，选用 Strata Ultra 即可；需要 1M 或识图请选 GGUF。",
+					Speed:              "Blackwell 1792 GB/s 带宽：UD-Q4_K_XL + Engram 全显存常驻 + q8_0 KV + MTP×3 + batch 4096 预填充",
+					ContextSweetSpot:   "262K ~ 1M 原生上下文 / 视觉，或 Strata Ultra 512K（~10 CU/h，比 A100 更高性价比）",
+					Summary:            "CU 费率与 A100 (~8.16 CU/h) 接近但显存翻倍至 96 GB、带宽高 ~15%，长上下文重负载比 A100 更值。",
 				},
 			},
 			Logs: []ServiceLogSpec{
@@ -938,6 +1036,150 @@ func serviceCatalogList() []ServiceSpec {
 			Logs: []ServiceLogSpec{
 				{ID: "deployment", Label: "部署"},
 				{ID: "gateway", Label: "超分与编码"},
+				{ID: "tunnel", Label: "网页连接"},
+			},
+		},
+		{
+			ID:            ServiceTypeH3Image,
+			Name:          "MiniMax-H3-Image",
+			ShortTag:      "H3I",
+			Subtitle:      "33B · 6步原生4K (16MP) · 135 GB (与 H3 共享省 67G)",
+			RequiresDrive: false,
+			Accelerators:  []string{"L4", "A100", "H100", "G4"},
+			DefaultGPU:    "G4",
+			GPUMatrix: []ServiceGPUAdvice{
+				{
+					GPU:              "L4",
+					Fit:              "supported",
+					Badge:            "分层卸载可用 · 2K",
+					Speed:            "22.5 GB 显存自动开启 Group Offloading + NVMe 分层卸载，出图较慢可出 2K",
+					ContextSweetSpot: "2048×2048 轻量试画与偶发单张修图",
+					Summary:          "L4 可借助 Diffusers leaf_level NVMe 分层卸载运行 33B 管线；重度 4K 商业出图强烈建议 G4。",
+				},
+				{
+					GPU:              "A100",
+					Fit:              "supported",
+					Badge:            "40GB 稳定运行 · 4K 块解码",
+					Speed:            "40 GB 显存启用分层卸载 + VAE Tiling 防 OOM，支持原生 4K 多参考图编辑",
+					ContextSweetSpot: "2K ~ 4K 原生生成与双图指令修图",
+					Summary:          "40 GB 显存明显加快 DiT 推理；G4 仅高 ~1.8 CU/h 但享 96 GB 显存 + 176 GB 内存热备更值。",
+				},
+				{
+					GPU:              "H100",
+					Fit:              "supported",
+					Badge:            "80GB 旗舰内存热备",
+					Speed:            "80 GB 显存 + 大内存触发官方 ComponentsManager 内存热备轮换，6 步极速直出",
+					ContextSweetSpot: "大批量 4K/16MP 商业海报与高并发",
+					Summary:          "High-RAM H100 跑满 BF16 ComponentsManager，CU 单价高于 G4。",
+				},
+				{
+					GPU:              "G4",
+					Fit:              "recommended",
+					Badge:            "官方推荐 · ComponentsManager",
+					Speed:            "96 GB Blackwell + 176 GB DDR5 内存开启官方 ComponentsManager 自动热备轮换，6 步原生 4K 秒级切换",
+					ContextSweetSpot: "4K/16MP 超宽海报、双语排版与 1~2 张参考图指令修图",
+					Summary:          "最适合 33B DiT + 32B VLM 编码器的主机配置，若本地/云盘已存在 MiniMax-H3 权重自动零拷贝复用 66.7 GB 编码器。",
+				},
+			},
+			Logs: []ServiceLogSpec{
+				{ID: "deployment", Label: "部署"},
+				{ID: "gateway", Label: "生图与 API"},
+				{ID: "tunnel", Label: "网页连接"},
+			},
+		},
+		{
+			ID:            ServiceTypeQwenImage,
+			Name:          "Qwen-Image-2.1",
+			ShortTag:      "QWI",
+			Subtitle:      "旗舰文生图与多图指令修图 · 30.9 GB BF16",
+			RequiresDrive: false,
+			Accelerators:  []string{"L4", "A100", "H100", "G4"},
+			DefaultGPU:    "A100",
+			GPUMatrix: []ServiceGPUAdvice{
+				{
+					GPU:              "L4",
+					Fit:              "supported",
+					Badge:            "分层加载 · 省 CU",
+					Speed:            "DiffSynth 自动按 22.5 GB 显存上限按需换入 DiT/编码器，适合低成本出图",
+					ContextSweetSpot: "1024×1024 文生图与单/双图自然语言修图",
+					Summary:          "30.9 GB BF16 在 L4 上通过 DiffSynth 分层显存管理稳跑，换图时略有换入开销。",
+				},
+				{
+					GPU:              "A100",
+					Fit:              "recommended",
+					Badge:            "全量常驻推荐 · ~40 步极快",
+					Speed:            "40 GB 显存一次性容纳 30.9 GB 全权重与激活，激活大显存常驻加速 0 卸载",
+					ContextSweetSpot: "高频文生图、双语排版与双图主体融合修图",
+					Summary:          "权重全驻留显存免去模块反复换出，出图速度与 CU 成本平衡最佳；默认推荐。",
+				},
+				{
+					GPU:              "H100",
+					Fit:              "supported",
+					Badge:            "80GB 旗舰吞吐",
+					Speed:            "BF16 算力峰值极快，全模块显存锁定",
+					ContextSweetSpot: "批量商业海报渲染与 API 高并发",
+					Summary:          "算力最强但 CU 单价高；单人常规创作推荐 A100 或 G4。",
+				},
+				{
+					GPU:              "G4",
+					Fit:              "recommended",
+					Badge:            "96GB 充裕全速",
+					Speed:            "Blackwell 高带宽全显存常驻 + 大分辨率充裕激活空间",
+					ContextSweetSpot: "3:2 / 16:9 商业大图与多图融合批处理",
+					Summary:          "CU 费率与 A100 接近，显存更宽裕、高分辨率修图无压力。",
+				},
+			},
+			Logs: []ServiceLogSpec{
+				{ID: "deployment", Label: "部署"},
+				{ID: "gateway", Label: "生图与 API"},
+				{ID: "tunnel", Label: "网页连接"},
+			},
+		},
+		{
+			ID:            ServiceTypeZImage,
+			Name:          "Z-Image-Turbo",
+			ShortTag:      "ZIT",
+			Subtitle:      "8 步极速写实生图与重绘 · 30.6 GB BF16",
+			RequiresDrive: false,
+			Accelerators:  []string{"L4", "A100", "H100", "G4"},
+			DefaultGPU:    "L4",
+			GPUMatrix: []ServiceGPUAdvice{
+				{
+					GPU:              "L4",
+					Fit:              "recommended",
+					Badge:            "日常推荐 · 8步省 CU",
+					Speed:            "8 步蒸馏采样极其轻量，22.5 GB 显存配 DiffSynth 分层管理即可快速出片",
+					ContextSweetSpot: "1024×1024 人像摄影、中英文海报与图生图重绘",
+					Summary:          "约 2.33 CU/h 即可跑 Z-Image-Turbo 8 步极速出图，性价比首选。",
+				},
+				{
+					GPU:              "A100",
+					Fit:              "recommended",
+					Badge:            "全常驻 · 秒级连抽",
+					Speed:            "40 GB 显存完全容纳 30.6 GB BF16 权重，8 步单张秒级完成",
+					ContextSweetSpot: "连续批量抽卡与实时 OpenAI Images API 网关",
+					Summary:          "全常驻无换入开销，连抽多张或对外提供 API 响应最快。",
+				},
+				{
+					GPU:              "H100",
+					Fit:              "supported",
+					Badge:            "Ultra 极速连抽",
+					Speed:            "8 步极限算力吞吐",
+					ContextSweetSpot: "高并发 API 服务或批量物料生产",
+					Summary:          "Ultra 账号高并发首选；个人日常开 L4 或 A100 更划算。",
+				},
+				{
+					GPU:              "G4",
+					Fit:              "supported",
+					Badge:            "96GB 全常驻",
+					Speed:            "Blackwell 96 GB 显存全常驻秒级出图",
+					ContextSweetSpot: "高分辨率图生图重绘与并发调用",
+					Summary:          "性能充沛，抢不到 L4/A100 时可作为高性价比大显存替代。",
+				},
+			},
+			Logs: []ServiceLogSpec{
+				{ID: "deployment", Label: "部署"},
+				{ID: "gateway", Label: "生图与 API"},
 				{ID: "tunnel", Label: "网页连接"},
 			},
 		},

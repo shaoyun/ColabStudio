@@ -576,6 +576,8 @@ class Qwen4Tests(unittest.TestCase):
         for pitem in lock_data['strata']['ple'].values():
             self.assertEqual(len(pitem['sha256']), 64)
         self.assertEqual(len(lock_data['strata']['mtp']['sha256']), 64)
+        self.assertEqual(len(lock_data['strata']['loop']['sha256']), 64)
+        self.assertEqual(lock_data['strata']['loop']['file'], 'Qwen4-35B-A3B-Loop.safetensors')
         self.assertEqual(len(lock_data['strata']['tokenizer_files']), 4)
         for titem in lock_data['strata']['tokenizer_files']:
             self.assertEqual(len(titem['sha256']), 64)
@@ -585,18 +587,60 @@ class Qwen4Tests(unittest.TestCase):
         self.assertEqual(qwen4_supervisor.select_ple_kind('strata_ultra', ram_gib=83.0, free_disk_gib=120.0, packs=packs), 'Q8')
         self.assertEqual(qwen4_supervisor.select_ple_kind('strata_ultra', ram_gib=83.0, free_disk_gib=50.0, packs=packs), 'Q4')
 
-        # L4 (21.8 GB free) + UD-Q4_K_XL trunk (~24.0 GB) triggers --moe-cache-mib
+        # L4 (21.8 GiB free) + UD-Q4_K_XL trunk (~24.0 GiB) triggers --moe-cache-mib + CPU Engram
         tight_attempts = qwen4_supervisor.plan_gguf_attempts(131072, cur_free_gb=21.8, trunk_gb=24.0, has_mtp=True)
         self.assertGreater(tight_attempts[0][2], 0)
         self.assertTrue(tight_attempts[0][3])
+        self.assertFalse(tight_attempts[0][4])
 
-        # L4 (21.8 GB free) + UD-Q3_K_XL trunk (~19.0 GB) fits full layers + MTP
+        # L4 (21.8 GiB free) + UD-Q3_K_XL trunk (~19.0 GiB) fits full layers + MTP + CPU Engram
         l4_attempts = qwen4_supervisor.plan_gguf_attempts(131072, cur_free_gb=21.8, trunk_gb=19.0, has_mtp=True)
-        self.assertEqual(l4_attempts[0][1:], (999, 0, True))
+        self.assertEqual(l4_attempts[0][1:], (999, 0, True, False))
 
-        # A100 (38.0 GB free) + UD-Q4_K_XL trunk (24.0 GB) fits q8_0 KV + full layers + MTP
-        a100_attempts = qwen4_supervisor.plan_gguf_attempts(262144, cur_free_gb=38.0, trunk_gb=24.0, has_mtp=True)
-        self.assertEqual(a100_attempts[0], ('q8_0', 999, 0, True))
+        # A100 40GB (38.8 GiB free) + UD-Q4_K_XL trunk (23.02 GiB, mmproj offloaded) @ 262K
+        # must skip tight q8_0 (38.55 GiB) and go straight to safe q4_0 + Full GPU Engram.
+        a100_attempts = qwen4_supervisor.plan_gguf_attempts(262144, cur_free_gb=38.8, trunk_gb=23.02, has_mtp=True)
+        self.assertEqual(a100_attempts[0], ('q4_0', 999, 0, True, True))
+        self.assertIn(('q8_0', 999, 0, True, False), a100_attempts)
+
+        # G4 96GB (94.0 GiB free) + UD-Q4_K_XL (23.86 GiB) @ 1M picks Full GPU Engram + q8_0 KV + MTP
+        g4_attempts = qwen4_supervisor.plan_gguf_attempts(1048576, cur_free_gb=94.0, trunk_gb=23.86, has_mtp=True)
+        self.assertEqual(g4_attempts[0], ('q8_0', 999, 0, True, True))
+
+        # Runtime tuning across L4 / A100 40GB / G4 96GB
+        self.assertEqual(
+            qwen4_supervisor.gguf_runtime_tuning(21.8),
+            {'mtp_depth': 2, 'spec_p_min': None, 'batch_size': 2048, 'ubatch_size': 1024, 'mmproj_on_gpu': False},
+        )
+        self.assertEqual(
+            qwen4_supervisor.gguf_runtime_tuning(38.8),
+            {'mtp_depth': 3, 'spec_p_min': 0.50, 'batch_size': 2048, 'ubatch_size': 1024, 'mmproj_on_gpu': False},
+        )
+        self.assertEqual(
+            qwen4_supervisor.gguf_runtime_tuning(94.0),
+            {'mtp_depth': 3, 'spec_p_min': 0.50, 'batch_size': 4096, 'ubatch_size': 2048, 'mmproj_on_gpu': True},
+        )
+
+        cmd_gpu = qwen4_supervisor.build_llama_server_cmd(
+            '/tmp/llama-server', '/tmp/qwen4.gguf', '/tmp/mmproj-BF16.gguf',
+            ctx_len=1048576, kv_type='q8_0', ngl=999, moe_cache_mib=0, use_mtp=True, port=8090,
+            engram_on_gpu=True, mtp_depth=3, batch_size=4096, ubatch_size=2048, spec_p_min=0.50, mmproj_on_gpu=True,
+        )
+        self.assertNotIn('--lazy-mode', cmd_gpu)
+        self.assertNotIn('per_layer_token_embd=CPU', cmd_gpu)
+        self.assertNotIn('--no-mmproj-offload', cmd_gpu)
+        self.assertEqual(cmd_gpu[cmd_gpu.index('--spec-draft-n-max') + 1], '3')
+        self.assertEqual(cmd_gpu[cmd_gpu.index('--spec-draft-p-min') + 1], '0.50')
+        self.assertEqual(cmd_gpu[cmd_gpu.index('-b') + 1], '4096')
+        self.assertEqual(cmd_gpu[cmd_gpu.index('-ub') + 1], '2048')
+
+        cmd_a100 = qwen4_supervisor.build_llama_server_cmd(
+            '/tmp/llama-server', '/tmp/qwen4.gguf', '/tmp/mmproj-BF16.gguf',
+            ctx_len=262144, kv_type='q4_0', ngl=999, moe_cache_mib=0, use_mtp=True, port=8090,
+            engram_on_gpu=True, mtp_depth=3, batch_size=2048, ubatch_size=1024, spec_p_min=0.50, mmproj_on_gpu=False,
+        )
+        self.assertIn('--no-mmproj-offload', cmd_a100)
+        self.assertEqual(cmd_a100[cmd_a100.index('--spec-draft-p-min') + 1], '0.50')
 
         cmd = qwen4_supervisor.build_llama_server_cmd(
             '/tmp/llama-server', '/tmp/qwen4.gguf', '/tmp/mmproj-BF16.gguf',
@@ -651,6 +695,20 @@ class Qwen4Tests(unittest.TestCase):
         )
         self.assertEqual(cfg_ultra['model_name'], 'qwen4-35b-a3b-ultra')
         self.assertIn('Qwen4-35B-A3B-PLE-Q8_0.gguf', cfg_ultra['args'][cfg_ultra['args'].index('--ple-gguf') + 1])
+
+        cfg_loop = qwen4_supervisor.build_strata_config(
+            'strata_balanced',
+            262144,
+            '/content/strata_runtime/engine_q4_lite/strata-q4-lite',
+            '/content/models/qwen4-35b-a3b-strata',
+            '/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-PLE-Q8_0.gguf',
+            mtp_path='/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-MTP.strata',
+            loop_path='/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-Loop.safetensors',
+            packs=packs,
+        )
+        self.assertEqual(cfg_loop['qwen4_loop'], '/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-Loop.safetensors')
+        self.assertNotIn('qwen4_mtp', cfg_loop)
+        self.assertNotIn('qwen4_mtp_mode', cfg_loop)
 
         cfg_legacy = qwen4_supervisor.build_strata_config(
             'strata',

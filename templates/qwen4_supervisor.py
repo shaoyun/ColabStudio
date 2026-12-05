@@ -438,6 +438,48 @@ def detect_system_ram_gib():
     return 16.0
 
 
+def detect_available_ram_gib():
+    try:
+        mem_avail = None
+        mem_free = None
+        for line in pathlib.Path('/proc/meminfo').read_text(encoding='utf-8').splitlines():
+            if line.startswith('MemAvailable:'):
+                parts = line.split()
+                if len(parts) >= 2:
+                    mem_avail = int(parts[1]) / (1024 * 1024)
+                    break
+            elif line.startswith('MemFree:'):
+                parts = line.split()
+                if len(parts) >= 2:
+                    mem_free = int(parts[1]) / (1024 * 1024)
+        if mem_avail is not None:
+            return mem_avail
+        if mem_free is not None:
+            return mem_free
+    except Exception:
+        pass
+    return detect_system_ram_gib() * 0.8
+
+
+def prewarm_file_page_cache(path, min_headroom_gib=8.0):
+    p = pathlib.Path(path)
+    if not p.is_file():
+        return False
+    size = p.stat().st_size
+    size_gib = size / (2 ** 30)
+    avail_gib = detect_available_ram_gib()
+    if avail_gib < size_gib + float(min_headroom_gib):
+        return False
+    if hasattr(os, 'posix_fadvise') and hasattr(os, 'POSIX_FADV_WILLNEED'):
+        try:
+            with p.open('rb') as fd:
+                os.posix_fadvise(fd.fileno(), 0, size, os.POSIX_FADV_WILLNEED)
+            return True
+        except OSError:
+            return False
+    return False
+
+
 def select_ple_kind(variant, ram_gib, free_vram_gb=22.0, free_disk_gib=80.0, packs=None):
     variant = _normalize_variant(variant)
     pack_map = packs or (LOCK.get('strata') or {}).get('packs') or {}
@@ -476,6 +518,7 @@ def build_strata_config(
     model_dir,
     ple_path,
     mtp_path=None,
+    loop_path=None,
     lib_dirs=None,
     packs=None,
 ):
@@ -518,7 +561,10 @@ def build_strata_config(
             'CUDA_DEVICE_ORDER': 'PCI_BUS_ID',
         },
     }
-    if mtp_path:
+    if loop_path:
+        # On CUDA strata-q4-lite, Loop (2 steps) automatically disables MTP.
+        cfg['qwen4_loop'] = str(loop_path)
+    elif mtp_path:
         cfg['qwen4_mtp'] = str(mtp_path)
         cfg['qwen4_mtp_mode'] = 'auto'
     return cfg
@@ -701,13 +747,27 @@ def _download_model_files(repo, revision, download_items, model_dir, title):
     PROGRESS.value.update(reporter.value)
 
 
-def deploy_strata(variant, ctx_len, installed_meta, already_installed):
+def deploy_strata(variant, ctx_len, installed_meta, already_installed, loop_enabled=False):
     scfg = LOCK['strata']
     pinfo = scfg['packs'][variant]
+    loop_enabled = bool(loop_enabled)
     PROGRESS.set(phase='engine_setup')
     update(message=f'Setting up Strata v0.2.27 strata-q4-lite ({pinfo["build"]})')
     ensure_python_hf_deps()
     engine_exe, strata_py, server_py, lib_dirs, env, strata_changed = ensure_strata_q4lite_binaries()
+
+    pre_engine_changed = (
+        already_installed
+        and (
+            strata_changed
+            or installed_meta.get('version') != LOCK.get('version')
+            or installed_meta.get('variant') != variant
+            or installed_meta.get('context_length') != ctx_len
+            or bool(installed_meta.get('loop_enabled', False)) != loop_enabled
+        )
+    )
+    if pre_engine_changed:
+        stop_proc('engine')
 
     free_gb = 22.0
     try:
@@ -722,7 +782,6 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
     free_disk_gib = shutil.disk_usage(disk_path).free / (2 ** 30)
     ple_kind = select_ple_kind(variant, ram_gib, free_gb, free_disk_gib, packs=scfg['packs'])
     ple_info = scfg['ple'][ple_kind]
-    mtp_info = scfg['mtp']
 
     model_dir = MODELS_ROOT / 'qwen4-35b-a3b-strata'
     raw_tok_dir = model_dir / 'tokenizer_raw'
@@ -744,14 +803,25 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
             'size': ple_info['size'],
             'sha256': ple_info['sha256'],
         },
-        {
+    ]
+    if loop_enabled:
+        loop_info = scfg['loop']
+        items.append({
+            'role': 'loop',
+            'filename': loop_info['file'],
+            'dest': model_dir / loop_info['file'],
+            'size': loop_info['size'],
+            'sha256': loop_info['sha256'],
+        })
+    else:
+        mtp_info = scfg['mtp']
+        items.append({
             'role': 'mtp',
             'filename': mtp_info['file'],
             'dest': model_dir / mtp_info['file'],
             'size': mtp_info['size'],
             'sha256': mtp_info['sha256'],
-        },
-    ]
+        })
     for tf in scfg['tokenizer_files']:
         items.append({
             'role': 'tokenizer',
@@ -761,16 +831,19 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
             'sha256': tf['sha256'],
         })
 
+    addon_label = 'Loop 2-step' if loop_enabled else 'MTP'
     _download_model_files(
         scfg['repo'],
         scfg['revision'],
         items,
         model_dir,
-        f'Downloading Qwen4-35B-A3B Strata {pinfo["build"]} + PLE-{ple_kind} + MTP',
+        f'Downloading Qwen4-35B-A3B Strata {pinfo["build"]} + PLE-{ple_kind} + {addon_label}',
     )
 
     ple_path = next(i['dest'] for i in items if i['role'] == 'ple')
-    mtp_path = next(i['dest'] for i in items if i['role'] == 'mtp')
+    mtp_path = next((i['dest'] for i in items if i['role'] == 'mtp'), None)
+    loop_path = next((i['dest'] for i in items if i['role'] == 'loop'), None)
+    prewarm_file_page_cache(ple_path)
     tok_changed = ensure_strata_tokenizer(strata_py, model_dir, raw_tok_dir, env)
 
     tunnel_changed = ensure_cloudflared()
@@ -781,6 +854,7 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
         model_dir,
         ple_path,
         mtp_path=mtp_path,
+        loop_path=loop_path,
         lib_dirs=lib_dirs,
         packs=scfg['packs'],
     )
@@ -808,6 +882,7 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
         or installed_meta.get('version') != LOCK.get('version')
         or installed_meta.get('variant') != variant
         or installed_meta.get('context_length') != ctx_len
+        or bool(installed_meta.get('loop_enabled', False)) != loop_enabled
     )
     if already_installed and engine_changed:
         stop_proc('engine')
@@ -821,7 +896,7 @@ def deploy_strata(variant, ctx_len, installed_meta, already_installed):
         'pythonpath': env.get('PYTHONPATH', ''),
     })
     PROGRESS.set(phase='starting_engine')
-    update(stage='starting', message=f'Starting Strata Qwen4-35B-A3B ({pinfo["build"]} + MTP)')
+    update(stage='starting', message=f'Starting Strata Qwen4-35B-A3B ({pinfo["build"]} + {addon_label})')
     existing = PROCS.get('engine')
     if not (existing and existing.poll() is None):
         spawn('engine', cmd, cwd=model_dir, env=env)
@@ -966,34 +1041,67 @@ def ensure_llama_server_binary():
     return bin_p, env
 
 
-def plan_gguf_attempts(ctx_len, cur_free_gb, trunk_gb=20.0, has_mtp=True):
+def probe_llama_server_caps(bin_path, env):
+    caps = {'spec_draft_p_min': False, 'no_mmproj_offload': False}
+    try:
+        res = subprocess.run([str(bin_path), '--help'], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+        txt = res.stdout or ''
+        caps['spec_draft_p_min'] = '--spec-draft-p-min' in txt
+        caps['no_mmproj_offload'] = '--no-mmproj-offload' in txt
+    except Exception:
+        pass
+    return caps
+
+
+def gguf_runtime_tuning(cur_free_gb):
+    free_gb = float(cur_free_gb or 22.0)
+    if free_gb >= 60.0:
+        # G4 96GB / H100 80GB / A100 80GB: keep mmproj on GPU, double batch, MTPx3 w/ early-stop threshold.
+        return {'mtp_depth': 3, 'spec_p_min': 0.50, 'batch_size': 4096, 'ubatch_size': 2048, 'mmproj_on_gpu': True}
+    if free_gb >= 34.0:
+        # A100 40GB: offload mmproj (~1.24 GiB) to CPU so Full GPU Engram fits comfortably, MTPx3 w/ p-min 0.50.
+        return {'mtp_depth': 3, 'spec_p_min': 0.50, 'batch_size': 2048, 'ubatch_size': 1024, 'mmproj_on_gpu': False}
+    return {'mtp_depth': 2, 'spec_p_min': None, 'batch_size': 2048, 'ubatch_size': 1024, 'mmproj_on_gpu': False}
+
+
+def plan_gguf_attempts(ctx_len, cur_free_gb, trunk_gb=20.0, has_mtp=True, engram_gb=10.73):
     ctx_len = int(ctx_len or 131072)
     cur_free_gb = float(cur_free_gb or 22.0)
     trunk_gb = float(trunk_gb or 20.0)
+    engram_gb = float(engram_gb or 10.73)
 
-    # 30/40 layers are linear GDN + only 10 QSA 2-KV-head layers; Engram lives in CPU mmap.
-    q8_kv_gb = (ctx_len / 1048576.0) * 3.5
-    q4_kv_gb = (ctx_len / 1048576.0) * 2.0
+    # 30 GDN layers (~63 MB fixed) + 10 QSA layers (q8_0 ~10.6 GB/1M, q4_0 ~5.8 GB/1M) + indexer/buffers.
+    q8_kv_gb = (ctx_len / 1048576.0) * 11.6 + 0.1
+    q4_kv_gb = (ctx_len / 1048576.0) * 6.9 + 0.1
 
     attempts = []
+    # High-VRAM full GPU residency (G4 96GB / H100 / A100 80GB / A100 40GB w/ smaller quants)
+    # Eliminates CPU-GPU sync on per_layer_token_embd so llama.cpp keeps full CUDA Graph capture.
+    if cur_free_gb >= trunk_gb + engram_gb + q8_kv_gb + 3.0:
+        attempts.append(('q8_0', 999, 0, bool(has_mtp), True))
+        attempts.append(('q4_0', 999, 0, bool(has_mtp), True))
+    elif cur_free_gb >= trunk_gb + engram_gb + q4_kv_gb + 2.2:
+        # A100 40GB + UD-Q4_K_XL @ 262K sweet spot: q4_0 KV halves KV bandwidth and fits Engram in VRAM.
+        attempts.append(('q4_0', 999, 0, bool(has_mtp), True))
+
     if cur_free_gb >= trunk_gb + 2.2 + q8_kv_gb:
-        attempts.append(('q8_0', 999, 0, bool(has_mtp)))
-        attempts.append(('q4_0', 999, 0, bool(has_mtp)))
+        attempts.append(('q8_0', 999, 0, bool(has_mtp), False))
+        attempts.append(('q4_0', 999, 0, bool(has_mtp), False))
     elif cur_free_gb >= trunk_gb + 1.4 + q4_kv_gb:
-        attempts.append(('q4_0', 999, 0, bool(has_mtp)))
+        attempts.append(('q4_0', 999, 0, bool(has_mtp), False))
     else:
         moe_cache_mib = max(2048, int((cur_free_gb - q4_kv_gb - 5.0) * 1024))
-        attempts.append(('q4_0', 999, moe_cache_mib, bool(has_mtp)))
+        attempts.append(('q4_0', 999, moe_cache_mib, bool(has_mtp), False))
         low_cache_mib = max(2048, int(moe_cache_mib * 0.75))
-        attempts.append(('q4_0', 999, low_cache_mib, False))
+        attempts.append(('q4_0', 999, low_cache_mib, False, False))
 
     if has_mtp:
-        first_kv, first_ngl, first_cache, _ = attempts[0]
-        attempts.append((first_kv, first_ngl, first_cache, False))
+        first_kv, first_ngl, first_cache, _, first_eng = attempts[0]
+        attempts.append((first_kv, first_ngl, first_cache, False, first_eng))
 
     layer_unit = max(0.25, trunk_gb / 40.0)
     fallback_ngl = max(8, min(40, int(max(4.0, cur_free_gb - q4_kv_gb - 3.0) / layer_unit)))
-    attempts.append(('q4_0', fallback_ngl, 0, False))
+    attempts.append(('q4_0', fallback_ngl, 0, False, False))
 
     dedup = []
     for item in attempts:
@@ -1012,6 +1120,12 @@ def build_llama_server_cmd(
     moe_cache_mib=0,
     use_mtp=True,
     port=8090,
+    engram_on_gpu=False,
+    mtp_depth=2,
+    batch_size=2048,
+    ubatch_size=1024,
+    spec_p_min=None,
+    mmproj_on_gpu=True,
 ):
     cmd = [
         str(bin_path),
@@ -1026,23 +1140,25 @@ def build_llama_server_cmd(
         '--cache-reuse', '256',
         '--cache-type-k', str(kv_type),
         '--cache-type-v', str(kv_type),
-        '-b', '2048',
-        '-ub', '1024',
+        '-b', str(int(batch_size or 2048)),
+        '-ub', str(int(ubatch_size or 1024)),
         '--backend-sampling',
         '--jinja',
         '-ngl', str(int(ngl)),
         '--load-mode', 'mmap',
-        '--lazy-mode', 'on',
-        '-ot', 'per_layer_token_embd=CPU',
         '--temp', '1.0',
         '--top-p', '0.95',
         '--top-k', '20',
         '--min-p', '0.0',
     ]
+    if not engram_on_gpu:
+        cmd.extend(['--lazy-mode', 'on', '-ot', 'per_layer_token_embd=CPU'])
     if int(moe_cache_mib or 0) > 0:
         cmd.extend(['--moe-cache-mib', str(int(moe_cache_mib))])
     if use_mtp:
-        cmd.extend(['--spec-type', 'draft-mtp', '--spec-draft-n-max', '2'])
+        cmd.extend(['--spec-type', 'draft-mtp', '--spec-draft-n-max', str(max(1, int(mtp_depth or 2)))])
+        if spec_p_min is not None:
+            cmd.extend(['--spec-draft-p-min', f'{float(spec_p_min):.2f}'])
     else:
         cmd.extend([
             '--spec-type', 'ngram-mod',
@@ -1052,6 +1168,8 @@ def build_llama_server_cmd(
         ])
     if mmproj_path:
         cmd.extend(['--mmproj', str(mmproj_path)])
+        if not mmproj_on_gpu:
+            cmd.append('--no-mmproj-offload')
     return cmd
 
 
@@ -1089,6 +1207,7 @@ def deploy_gguf(variant, ctx_len, installed_meta, already_installed):
 
     tunnel_changed = ensure_cloudflared()
     shard1_path = next(i['dest'] for i in items if i['role'] == 'shard1')
+    shard2_path = next((i['dest'] for i in items if i['role'] == 'shard2'), None)
     mmproj_path = next((i['dest'] for i in items if i['role'] == 'mmproj'), None)
 
     engine_changed = (
@@ -1103,16 +1222,29 @@ def deploy_gguf(variant, ctx_len, installed_meta, already_installed):
         [sys.executable, '-c', 'import torch; print(torch.cuda.mem_get_info("cuda")[0]/(1024**3))'],
         text=True,
     ).strip())
-    trunk_gb = float(vcfg.get('trunk_gb', 20.0)) + (mmproj_path.stat().st_size / (1024 ** 3) if mmproj_path and mmproj_path.is_file() else 0.9)
-    attempts = plan_gguf_attempts(ctx_len, free_gb, trunk_gb=trunk_gb, has_mtp=True)
+    caps = probe_llama_server_caps(bin_path, env)
+    tuning = gguf_runtime_tuning(free_gb)
+    mmproj_on_gpu = bool(tuning['mmproj_on_gpu']) or (not caps['no_mmproj_offload'])
+    spec_p_min = tuning['spec_p_min'] if caps['spec_draft_p_min'] else None
+
+    shard1_gib = shard1_path.stat().st_size / (2 ** 30) if shard1_path.is_file() else float(vcfg.get('trunk_gb', 20.0))
+    mmproj_gib = (mmproj_path.stat().st_size / (2 ** 30) + 0.4) if (mmproj_on_gpu and mmproj_path and mmproj_path.is_file()) else 0.0
+    engram_gib = shard2_path.stat().st_size / (2 ** 30) if shard2_path and shard2_path.is_file() else 10.73
+    trunk_gb = shard1_gib + mmproj_gib
+    attempts = plan_gguf_attempts(ctx_len, free_gb, trunk_gb=trunk_gb, has_mtp=True, engram_gb=engram_gib)
 
     PROGRESS.set(phase='starting_engine')
-    update(stage='starting', message=f'Loading {vcfg["model_id"]} (Engram mmap + MTP)')
-
     existing = PROCS.get('engine')
     if not (existing and existing.poll() is None):
         ready = False
-        for kv_type, ngl, moe_cache_mib, use_mtp in attempts:
+        prewarmed_shard2 = False
+        for kv_type, ngl, moe_cache_mib, use_mtp, engram_on_gpu in attempts:
+            if not engram_on_gpu and not prewarmed_shard2 and shard2_path is not None:
+                prewarm_file_page_cache(shard2_path)
+                prewarmed_shard2 = True
+            mode_label = 'Full GPU Engram' if engram_on_gpu else 'CPU Engram mmap'
+            mtp_label = f'MTP×{tuning["mtp_depth"]}' if use_mtp else 'ngram-mod'
+            update(stage='starting', message=f'Loading {vcfg["model_id"]} ({mode_label} + {kv_type} KV + {mtp_label})')
             cmd = build_llama_server_cmd(
                 bin_path,
                 shard1_path,
@@ -1123,6 +1255,12 @@ def deploy_gguf(variant, ctx_len, installed_meta, already_installed):
                 moe_cache_mib=moe_cache_mib,
                 use_mtp=use_mtp,
                 port=8090,
+                engram_on_gpu=engram_on_gpu,
+                mtp_depth=tuning['mtp_depth'],
+                batch_size=tuning['batch_size'],
+                ubatch_size=tuning['ubatch_size'],
+                spec_p_min=spec_p_min,
+                mmproj_on_gpu=mmproj_on_gpu,
             )
             atomic(ROOT / 'engine_cmd.json', {
                 'cmd': cmd,
@@ -1213,8 +1351,9 @@ def deploy():
             )
             run([sys.executable, '-c', check_code])
 
+        loop_enabled = bool(CFG.get('loop_enabled')) and (variant in STRATA_VARIANTS)
         if variant in STRATA_VARIANTS:
-            env, tunnel_changed = deploy_strata(variant, ctx_len, installed_meta, already_installed)
+            env, tunnel_changed = deploy_strata(variant, ctx_len, installed_meta, already_installed, loop_enabled=loop_enabled)
         else:
             env, tunnel_changed = deploy_gguf(variant, ctx_len, installed_meta, already_installed)
 
@@ -1228,10 +1367,11 @@ def deploy():
         spawn('gateway', [sys.executable, str(ROOT / 'llm_gateway.py')], cwd=ROOT, env=dict(env, COLABSTUDIO_UPSTREAM_PORT='8090', COLABSTUDIO_GATEWAY_PORT='8190'))
         wait_http('http://127.0.0.1:8190/_studio/status', timeout_s=60, proc_name='gateway')
 
-        atomic(installed_file, {'version': LOCK.get('version', ''), 'service_type': 'qwen4', 'variant': variant, 'context_length': ctx_len})
+        atomic(installed_file, {'version': LOCK.get('version', ''), 'service_type': 'qwen4', 'variant': variant, 'context_length': ctx_len, 'loop_enabled': loop_enabled})
         start_tunnel(force_restart=tunnel_changed)
         PROGRESS.set(phase='ready')
-        update(stage='online', message=f'Qwen4-35B-A3B ({variant}) service is ready')
+        ready_desc = f'{variant} + Loop 2-step' if loop_enabled else variant
+        update(stage='online', message=f'Qwen4-35B-A3B ({ready_desc}) service is ready')
     except Exception as exc:
         PROGRESS.set(phase='error')
         print('Deployment failed:', type(exc).__name__, redact_text(str(exc))[:300], flush=True)

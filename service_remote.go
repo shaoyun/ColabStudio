@@ -394,6 +394,7 @@ func (m *serviceManager) deploy(r *ServiceRecord) (err error) {
 		"accelerator":    r.Accelerator,
 		"variant":        r.Variant,
 		"context_length": r.ContextLength,
+		"loop_enabled":   r.LoopEnabled,
 		"model_name":     serviceModelName(*r),
 	})
 	files := serviceDeployFiles(r.ServiceType)

@@ -119,7 +119,8 @@ aside{position:relative;padding-top:calc(var(--mygo-titlebar-controls-bottom, 28
 .web-password-row{margin:10px 0}
 .openai-api-block{margin-top:13px;padding-top:12px}
 #serviceLogText{max-height:420px;min-height:180px}
-.service-switcher{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.service-switcher{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:14px}
+@media(min-width:1080px){.service-switcher{grid-template-columns:repeat(5,minmax(0,1fr))}.service-option{padding:9px 11px}}
 .service-option{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:3px;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);text-align:left;transition:border-color .14s,background-color .14s,box-shadow .14s}
 .service-option strong{font-size:13px;font-weight:600;color:var(--ink)}
 .service-option span{font-size:11px;color:var(--muted);line-height:1.45}
@@ -131,6 +132,13 @@ aside{position:relative;padding-top:calc(var(--mygo-titlebar-controls-bottom, 28
 .model-config-field label{margin:0;color:var(--ink);font-size:12px;font-weight:550;white-space:nowrap}
 .model-config-field cs-select{flex:1;min-width:0}
 .service-model-config .note{flex:1 1 180px;margin:0;line-height:1.5}
+.model-loop-toggle{flex:1 1 100%;display:flex;align-items:flex-start;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface);cursor:pointer;margin:0}
+.model-loop-toggle input{margin-top:2px;accent-color:var(--accent);cursor:pointer}
+.model-loop-toggle input:disabled{cursor:not-allowed}
+.model-loop-toggle span{display:flex;flex-direction:column;gap:2px;line-height:1.4}
+.model-loop-toggle strong{font-size:12px;font-weight:600;color:var(--ink)}
+.model-loop-toggle small{font-size:11px;color:var(--muted)}
+.model-loop-toggle:has(input:disabled){opacity:.6;cursor:not-allowed}
 .alloc-policy{display:flex;flex-direction:column;gap:8px;margin:0 0 12px;padding:10px 13px;background:var(--soft);border:1px solid var(--line);border-radius:9px}
 .alloc-policy-fields{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
 .alloc-field{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 190px}

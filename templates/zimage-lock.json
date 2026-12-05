@@ -1,0 +1,23 @@
+{
+  "version": "7a696d6167653030303030303030303030303001",
+  "service_type": "zimage",
+  "repo": "Tongyi-MAI/Z-Image-Turbo",
+  "engine": "diffsynth_z_image_turbo",
+  "approx_size_gb": 30.6,
+  "min_vram_gib": 20.0,
+  "min_disk_gib": 36,
+  "files": [
+    "transformer/diffusion_pytorch_model-00001-of-00003.safetensors",
+    "transformer/diffusion_pytorch_model-00002-of-00003.safetensors",
+    "transformer/diffusion_pytorch_model-00003-of-00003.safetensors",
+    "text_encoder/model-00001-of-00003.safetensors",
+    "text_encoder/model-00002-of-00003.safetensors",
+    "text_encoder/model-00003-of-00003.safetensors",
+    "vae/diffusion_pytorch_model.safetensors"
+  ],
+  "cloudflared": {
+    "version": "2026.11.0",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.11.0/cloudflared-linux-amd64",
+    "sha256": "51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+  }
+}

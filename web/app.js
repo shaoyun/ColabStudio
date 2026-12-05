@@ -146,9 +146,9 @@ const SERVICE_CATALOG={
   accelerators:['T4','L4','A100','H100','G4'],defaultGPU:'L4',
   variantLabel:'量化与引擎',
   variants:[
-   {id:'strata_balanced',label:'Strata 0.2.27 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288],defaultContext:131072},
-   {id:'strata_ultra',label:'Strata 0.2.27 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',contextValues:[65536,131072,262144,524288],defaultContext:262144},
-   {id:'strata_compact',label:'Strata 0.2.27 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)',accelerators:['T4','L4','A100','H100','G4'],defaultGPU:'T4',contextValues:[65536,131072,262144,524288],defaultContext:131072},
+   {id:'strata_balanced',label:'Strata 0.2.27 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288],defaultContext:131072,supportsLoop:true},
+   {id:'strata_ultra',label:'Strata 0.2.27 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)',accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',contextValues:[65536,131072,262144,524288],defaultContext:262144,supportsLoop:true},
+   {id:'strata_compact',label:'Strata 0.2.27 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)',accelerators:['T4','L4','A100','H100','G4'],defaultGPU:'T4',contextValues:[65536,131072,262144,524288],defaultContext:131072,supportsLoop:true},
    {id:'gguf_iq4xs',label:'Unsloth UD-IQ4_XS + Engram/MTP + 视觉 (20.5 GB · 1M 上下文)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288,1048576],defaultContext:131072},
    {id:'gguf_q4xl',label:'Unsloth UD-Q4_K_XL + Engram/MTP + 视觉 (24.7 GB · 1M 上下文)',accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',contextValues:[65536,131072,262144,524288,1048576],defaultContext:262144},
    {id:'gguf_q3xl',label:'Unsloth UD-Q3_K_XL + Engram/MTP + 视觉 (19.4 GB · 1M 上下文)',accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',contextValues:[65536,131072,262144,524288,1048576],defaultContext:131072}
@@ -157,12 +157,12 @@ const SERVICE_CATALOG={
   gpuMatrix:[
    {gpu:'T4',fit:'supported',badge:'轻量保底 · Compact',recommendedVariant:'strata_compact',recommendedContext:131072,speed:'11.49 GB Compact + MTP (0.38 GB) 可装入 15 GB 显存，11.52 GB PLE-Q4 零显存驻留/按需读取',contextSweetSpot:'65K ~ 131K（仅支持 strata_compact；追求高精度建议 L4+ 跑 Balanced/Ultra）',summary:'约 1.24 CU/h 即可启动 Qwen4-35B-A3B，仅支持 strata_compact。'},
    {gpu:'L4',fit:'recommended',badge:'性价比推荐 · Balanced',recommendedVariant:'strata_balanced',recommendedContext:131072,speed:'Strata Balanced (96.8% 一致率) + MTP 无损提速；超出显存部分自动由内存/硬盘按需加载',contextSweetSpot:'65K ~ 262K（最高 512K）；若需 1M 上下文或识图请选 Unsloth UD-IQ4_XS',summary:'22.5 GB 显存配 Strata Balanced (22.64 GB) + PLE-Q4 效果与性价比最佳，免编译秒级就绪。'},
-   {gpu:'A100',fit:'recommended',badge:'全速推荐 · Ultra / PLE-Q8',recommendedVariant:'strata_ultra',recommendedContext:262144,speed:'40 GB 显存全常驻 Strata Ultra (28.08 GB, 97.6%) + MTP，83 GB 内存自动升级 PLE-Q8_0 (21.76 GB)',contextSweetSpot:'131K ~ 512K（或切 Unsloth UD-Q4_K_XL 跑 1M 上下文与视觉识图）',summary:'高一致率与低 CU 成本的黄金组合，Ultra 全权重驻留显存且 PLE 自动升至 Q8_0 高精度表。'},
+   {gpu:'A100',fit:'recommended',badge:'全速推荐 · Ultra / 全 GPU Engram',recommendedVariant:'strata_ultra',recommendedContext:262144,speed:'Strata Ultra (97.6%) + PLE-Q8_0 常驻（可选 Loop 2 steps），或 Unsloth UD-Q4_K_XL @ 262K 自动全 GPU Engram + --no-mmproj-offload + MTP×3',contextSweetSpot:'131K ~ 512K（需 1M 或识图选 Unsloth GGUF；与 G4 仅差 ~1.8 CU/h，长上下文首选 G4）',summary:'40 GB 显存下 Strata Ultra 全常驻且 PLE 升级 Q8_0；GGUF 通过卸载 mmproj 腾出 1.24 GB 稳装全 GPU Engram 与 CUDA Graph。'},
    {gpu:'H100',fit:'supported',badge:'旗舰 · Ultra 512K',recommendedVariant:'strata_ultra',recommendedContext:524288,speed:'Strata Ultra + PLE-Q8_0 + MTP 满带宽极速首字与长文吞吐',contextSweetSpot:'262K ~ 512K（或切 Unsloth UD-Q4_K_XL 跑 1M 上下文与视觉识图）',summary:'80 GB 显存全常驻 Ultra 与 512K int8 KV Cache 无压力。'},
-   {gpu:'G4',fit:'supported',badge:'96GB 满血 · 1M / Ultra',recommendedVariant:'gguf_q4xl',recommendedContext:1048576,speed:'96 GB 显存 + 176 GB RAM 无压力运行 Unsloth 1M 原生上下文/视觉或 Strata Ultra 512K',contextSweetSpot:'512K ~ 1M 长仓库代理与长上下文多模态任务',summary:'显存与主机内存均极其充裕；若只需 512K 文本/代码，选用 Strata Ultra 即可；需要 1M 或识图请选 GGUF。'}
+   {gpu:'G4',fit:'recommended',badge:'同成本强推荐 · 96GB 全显存 1M',recommendedVariant:'gguf_q4xl',recommendedContext:1048576,speed:'Blackwell 1792 GB/s 带宽：UD-Q4_K_XL + Engram 全显存常驻 + q8_0 KV + MTP×3 + batch 4096 预填充',contextSweetSpot:'262K ~ 1M 原生上下文 / 视觉，或 Strata Ultra 512K（~10 CU/h，比 A100 更高性价比）',summary:'CU 费率与 A100 (~8.16 CU/h) 接近但显存翻倍至 96 GB、带宽高 ~15%，长上下文重负载比 A100 更值。'}
   ],
-  modelHint:'Strata 0.2.27 预编译 strata-q4-lite（免编译）：Compact/Balanced/Ultra + MTP 最高支持 512K（T4 可跑 Compact，A100+ 自动升 PLE-Q8_0，CUDA 暂不含识图）；需要 1M 上下文或识图请选 Unsloth GGUF。',
-  deployDesc:'Strata 模式下载官方预编译 strata-q4-lite-0.1.74、三档 .strata 权重、PLE-Q4/Q8_0（60GB+ 内存自动选 Q8_0）与 MTP.strata 无损投机加速；GGUF 模式使用 llama.cpp CUDA 12（b12977+）+ Engram CPU mmap + mmproj 视觉 + 内嵌 MTP（最高 1M 上下文），全部免 Drive。',
+  modelHint:'Strata 0.2.27 预编译 strata-q4-lite（免编译）：Compact/Balanced/Ultra + MTP 最高 512K（可选 Loop 2 steps 提升复杂推理但会关闭 MTP 提速，T4 可跑 Compact）；需 1M 上下文或识图请选 Unsloth GGUF。',
+  deployDesc:'Strata 模式下载官方预编译 strata-q4-lite-0.1.74、三档 .strata 权重、PLE-Q4/Q8_0（60GB+ 内存自动选 Q8_0）与 MTP.strata 或可选 Loop (2 steps) 适配器；GGUF 模式使用 llama.cpp CUDA 12（b12977+）+ mmproj + MTP（A100/G4/H100 全 GPU Engram 跑满 CUDA Graph + MTP×3/p-min 0.50，A100/L4 自动启用 --no-mmproj-offload 省 1.24 GB 显存），全部免 Drive。',
   apiEndpoints:'支持 OpenAI (<code>/v1/chat/completions</code>、<code>/v1/models</code>) 与 Anthropic (<code>/v1/messages</code>)，支持 Hybrid Thinking（<code>xhigh</code>/<code>high</code>/<code>low</code>/<code>off</code>）；Unsloth GGUF 档位还支持视觉识图与 1M 上下文。API 接口仅使用独立 Token 鉴权。',
   logs:[['deployment','部署'],['engine','Strata / llama.cpp'],['gateway','API 网关'],['tunnel','网页连接']]
  },
@@ -230,6 +230,48 @@ const SERVICE_CATALOG={
   deployDesc:'下载官方 Real-ESRGAN .pth 权重，使用轻量纯 PyTorch SRVGGNetCompact + ffmpeg/NVENC 管道推流编码，无需 Drive。',
   apiEndpoints:'支持 <code>/v1/models</code>、<code>POST /v1/upscale/jobs</code>、<code>GET /v1/upscale/jobs/{id}</code> 与 <code>/download</code>，仅使用独立 Token 鉴权。',
   logs:[['deployment','部署'],['gateway','超分与编码'],['tunnel','网页连接']]
+ },
+ h3image:{
+  id:'h3image',shortTag:'H3I',name:'MiniMax-H3-Image',subtitle:'33B · 6步原生4K (16MP) · 135 GB (与 H3 共享省 67G)',requiresDrive:false,
+  defaultModelName:'MiniMaxAI/MiniMax-H3-Image',
+  accelerators:['L4','A100','H100','G4'],defaultGPU:'G4',
+  gpuMatrix:[
+   {gpu:'L4',fit:'supported',badge:'分层卸载可用 · 2K',speed:'22.5 GB 显存自动开启 Group Offloading + NVMe 分层卸载，出图较慢可出 2K',contextSweetSpot:'2048×2048 轻量试画与偶发单张修图',summary:'L4 可借助 Diffusers leaf_level NVMe 分层卸载运行 33B 管线；重度 4K 商业出图强烈建议 G4。'},
+   {gpu:'A100',fit:'supported',badge:'40GB 稳定运行 · 4K 块解码',speed:'40 GB 显存启用分层卸载 + VAE Tiling 防 OOM，支持原生 4K 多参考图编辑',contextSweetSpot:'2K ~ 4K 原生生成与双图指令修图',summary:'40 GB 显存明显加快 DiT 推理；G4 仅高 ~1.8 CU/h 但享 96 GB 显存 + 176 GB 内存热备更值。'},
+   {gpu:'H100',fit:'supported',badge:'80GB 旗舰内存热备',speed:'80 GB 显存 + 大内存触发官方 ComponentsManager 内存热备轮换，6 步极速直出',contextSweetSpot:'大批量 4K/16MP 商业海报与高并发',summary:'High-RAM H100 跑满 BF16 ComponentsManager，CU 单价高于 G4。'},
+   {gpu:'G4',fit:'recommended',badge:'官方推荐 · ComponentsManager',speed:'96 GB Blackwell + 176 GB DDR5 内存开启官方 ComponentsManager 自动热备轮换，6 步原生 4K 秒级切换',contextSweetSpot:'4K/16MP 超宽海报、双语排版与 1~2 张参考图指令修图',summary:'最适合 33B DiT + 32B VLM 编码器的主机配置，若本地/云盘已存在 MiniMax-H3 权重自动零拷贝复用 66.7 GB 编码器。'}
+  ],
+  deployDesc:'自动升级 diffusers>=0.43.0 并构建本地零拷贝软链组装目录，G4 启用官方 ComponentsManager 内存热备，A100/L4 启用 leaf_level 分层卸载与 VAE Tiling，无需 Drive。',
+  apiEndpoints:'支持 <code>/v1/models</code>、<code>POST /v1/images/generations</code> 与 <code>POST /v1/images/edits</code>（6 步原生 2K/4K，支持 1~2 张参考图 <code><Picture 1></code> / <code><Picture 2></code>），仅使用独立 Token 鉴权。',
+  logs:[['deployment','部署'],['gateway','生图与 API'],['tunnel','网页连接']]
+ },
+ qwenimage:{
+  id:'qwenimage',shortTag:'QWI',name:'Qwen-Image-2.1',subtitle:'旗舰文生图与多图指令修图 · 30.9 GB BF16',requiresDrive:false,
+  defaultModelName:'Qwen/Qwen-Image-2.1',
+  accelerators:['L4','A100','H100','G4'],defaultGPU:'A100',
+  gpuMatrix:[
+   {gpu:'L4',fit:'supported',badge:'分层加载 · 省 CU',speed:'DiffSynth 自动按 22.5 GB 显存上限按需换入 DiT/编码器，适合低成本出图',contextSweetSpot:'1024×1024 文生图与单/双图自然语言修图',summary:'30.9 GB BF16 在 L4 上通过 DiffSynth 分层显存管理稳跑，换图时略有换入开销。'},
+   {gpu:'A100',fit:'recommended',badge:'全量常驻推荐 · ~40 步极快',speed:'40 GB 显存一次性容纳 30.9 GB 全权重与激活，激活大显存常驻加速 0 卸载',contextSweetSpot:'高频文生图、双语排版与双图主体融合修图',summary:'权重全驻留显存免去模块反复换出，出图速度与 CU 成本平衡最佳；默认推荐。'},
+   {gpu:'H100',fit:'supported',badge:'80GB 旗舰吞吐',speed:'BF16 算力峰值极快，全模块显存锁定',contextSweetSpot:'批量商业海报渲染与 API 高并发',summary:'算力最强但 CU 单价高；单人常规创作推荐 A100 或 G4。'},
+   {gpu:'G4',fit:'recommended',badge:'96GB 充裕全速',speed:'Blackwell 高带宽全显存常驻 + 大分辨率充裕激活空间',contextSweetSpot:'3:2 / 16:9 商业大图与多图融合批处理',summary:'CU 费率与 A100 接近，显存更宽裕、高分辨率修图无压力。'}
+  ],
+  deployDesc:'自动安装 DiffSynth-Studio 并以 16 线程 aria2c 拉取 Qwen/Qwen-Image-2.1（30.9 GB BF16），暴露中文生图工作台与 OpenAI Images API，无需 Drive。',
+  apiEndpoints:'支持 <code>/v1/models</code>、<code>POST /v1/images/generations</code> 与 <code>POST /v1/images/edits</code>（支持 multipart 多图上传及 base64），仅使用独立 Token 鉴权。',
+  logs:[['deployment','部署'],['gateway','生图与 API'],['tunnel','网页连接']]
+ },
+ zimage:{
+  id:'zimage',shortTag:'ZIT',name:'Z-Image-Turbo',subtitle:'8 步极速写实生图与重绘 · 30.6 GB BF16',requiresDrive:false,
+  defaultModelName:'Tongyi-MAI/Z-Image-Turbo',
+  accelerators:['L4','A100','H100','G4'],defaultGPU:'L4',
+  gpuMatrix:[
+   {gpu:'L4',fit:'recommended',badge:'日常推荐 · 8步省 CU',speed:'8 步蒸馏采样极其轻量，22.5 GB 显存配 DiffSynth 分层管理即可快速出片',contextSweetSpot:'1024×1024 人像摄影、中英文海报与图生图重绘',summary:'约 2.33 CU/h 即可跑 Z-Image-Turbo 8 步极速出图，性价比首选。'},
+   {gpu:'A100',fit:'recommended',badge:'全常驻 · 秒级连抽',speed:'40 GB 显存完全容纳 30.6 GB BF16 权重，8 步单张秒级完成',contextSweetSpot:'连续批量抽卡与实时 OpenAI Images API 网关',summary:'全常驻无换入开销，连抽多张或对外提供 API 响应最快。'},
+   {gpu:'H100',fit:'supported',badge:'Ultra 极速连抽',speed:'8 步极限算力吞吐',contextSweetSpot:'高并发 API 服务或批量物料生产',summary:'Ultra 账号高并发首选；个人日常开 L4 或 A100 更划算。'},
+   {gpu:'G4',fit:'supported',badge:'96GB 全常驻',speed:'Blackwell 96 GB 显存全常驻秒级出图',contextSweetSpot:'高分辨率图生图重绘与并发调用',summary:'性能充沛，抢不到 L4/A100 时可作为高性价比大显存替代。'}
+  ],
+  deployDesc:'自动安装 DiffSynth-Studio 并拉取 Tongyi-MAI/Z-Image-Turbo（30.6 GB BF16），暴露中文生图工作台与 OpenAI Images API，无需 Drive。',
+  apiEndpoints:'支持 <code>/v1/models</code>、<code>POST /v1/images/generations</code> 与 <code>POST /v1/images/edits</code>（支持 denoising_strength 重绘幅度），仅使用独立 Token 鉴权。',
+  logs:[['deployment','部署'],['gateway','生图与 API'],['tunnel','网页连接']]
  }
 };
 const MACHINE_SPECS={
@@ -293,7 +335,7 @@ async function syncServiceCatalog(){
   if(serviceSnapshot)applyServiceControls();
  }catch{}
 }
-async function serviceStatus(force=false){if(servicePollBusy){if(!force||!servicePollPromise)return;try{await servicePollPromise}catch{}if(servicePollBusy)return}servicePollBusy=true;const task=(async()=>{const machineGeneration=machineConfigGeneration,driveGeneration=driveAuthGeneration;try{const r=await serviceRead('ServiceStatus');const staleConfig=machineGeneration!==machineConfigGeneration;if(staleConfig&&serviceSnapshot){r.accelerator=serviceSnapshot.accelerator||'L4';r.serviceType=serviceSnapshot.serviceType||'toybox';r.variant=serviceSnapshot.variant||'';r.contextLength=serviceSnapshot.contextLength||0;r.allocPolicy=serviceSnapshot.allocPolicy;r.guard=serviceSnapshot.guard;r.rule=serviceSnapshot.rule;r.requiresDrive=serviceSnapshot.requiresDrive;r.modelName=serviceSnapshot.modelName;r.anthropicURL=serviceSnapshot.anthropicURL}serviceSnapshot=r;const spec=currentServiceSpec(r),reqDrive=r.requiresDrive!==undefined?!!r.requiresDrive:spec.requiresDrive;$('serviceState').textContent=serviceStates[r.state]||r.state||'未启动';$('serviceState').dataset.state=r.state;$('serviceMessage').textContent=r.message||(reqDrive?'先选择机器类型并唤醒，再连接 Drive 并部署服务。机器唤醒后即开始计费。':'选择机器类型与模型参数后即可唤醒并部署 '+spec.name+'。机器唤醒后即开始计费。');$('serviceRuntime').textContent=r.runtime||'尚未分配';$('serviceHeartbeat').textContent=serviceDate(r.heartbeat);$('serviceBackup').textContent=reqDrive?serviceDate(r.backupTime):'无需 Drive 备份';$('serviceNext').textContent=r.next||'未启用';if(lastDriveStatus)applyDriveStatus(lastDriveStatus);else if(!reqDrive&&$('driveBadge'))$('driveBadge').textContent='当前服务无需 Drive';$('openToybox').disabled=!r.url||!r.runtime||r.stopRequested;$('stopToybox').disabled=!r.runtime||r.stopRequested;$('startToybox').disabled=!r.manager||(reqDrive&&!r.drive);$('retryToybox').disabled=!r.runtime||r.stopRequested;if(!ruleDirty&&!staleConfig){$('ruleStart').value=r.rule.start;$('ruleEnd').value=r.rule.end;$('ruleZone').value=r.rule.zone;$('ruleEnabled').checked=r.rule.enabled;document.querySelectorAll('[name=weekday]').forEach(el=>el.checked=r.rule.days?.includes(Number(el.value)))}if(!guardDirty&&!staleConfig&&$('guardIdleEnabled')){const g=r.guard||{};$('guardIdleEnabled').checked=!!g.idleStopEnabled;setSelectValue($('guardIdleMinutes'),g.idleStopMinutes||30,v=>`空闲满 ${v} 分钟自动释放`);$('guardMaxEnabled').checked=!!g.maxRuntimeEnabled;setSelectValue($('guardMaxHours'),g.maxRuntimeHours||6,v=>`开机满 ${v} 小时自动释放`)}renderGuardSummary(r.guard);$('rulePreview').textContent=r.next||'规则未启用';applyServiceControls();if(currentView==='services'&&typeof ensureServiceResources==='function')ensureServiceResources();renderStartupDiagnostics(r);
+async function serviceStatus(force=false){if(servicePollBusy){if(!force||!servicePollPromise)return;try{await servicePollPromise}catch{}if(servicePollBusy)return}servicePollBusy=true;const task=(async()=>{const machineGeneration=machineConfigGeneration,driveGeneration=driveAuthGeneration;try{const r=await serviceRead('ServiceStatus');const staleConfig=machineGeneration!==machineConfigGeneration;if(staleConfig&&serviceSnapshot){r.accelerator=serviceSnapshot.accelerator||'L4';r.serviceType=serviceSnapshot.serviceType||'toybox';r.variant=serviceSnapshot.variant||'';r.contextLength=serviceSnapshot.contextLength||0;r.loopEnabled=!!serviceSnapshot.loopEnabled;r.allocPolicy=serviceSnapshot.allocPolicy;r.guard=serviceSnapshot.guard;r.rule=serviceSnapshot.rule;r.requiresDrive=serviceSnapshot.requiresDrive;r.modelName=serviceSnapshot.modelName;r.anthropicURL=serviceSnapshot.anthropicURL}serviceSnapshot=r;const spec=currentServiceSpec(r),reqDrive=r.requiresDrive!==undefined?!!r.requiresDrive:spec.requiresDrive;$('serviceState').textContent=serviceStates[r.state]||r.state||'未启动';$('serviceState').dataset.state=r.state;$('serviceMessage').textContent=r.message||(reqDrive?'先选择机器类型并唤醒，再连接 Drive 并部署服务。机器唤醒后即开始计费。':'选择机器类型与模型参数后即可唤醒并部署 '+spec.name+'。机器唤醒后即开始计费。');$('serviceRuntime').textContent=r.runtime||'尚未分配';$('serviceHeartbeat').textContent=serviceDate(r.heartbeat);$('serviceBackup').textContent=reqDrive?serviceDate(r.backupTime):'无需 Drive 备份';$('serviceNext').textContent=r.next||'未启用';if(lastDriveStatus)applyDriveStatus(lastDriveStatus);else if(!reqDrive&&$('driveBadge'))$('driveBadge').textContent='当前服务无需 Drive';$('openToybox').disabled=!r.url||!r.runtime||r.stopRequested;$('stopToybox').disabled=!r.runtime||r.stopRequested;$('startToybox').disabled=!r.manager||(reqDrive&&!r.drive);$('retryToybox').disabled=!r.runtime||r.stopRequested;if(!ruleDirty&&!staleConfig){$('ruleStart').value=r.rule.start;$('ruleEnd').value=r.rule.end;$('ruleZone').value=r.rule.zone;$('ruleEnabled').checked=r.rule.enabled;document.querySelectorAll('[name=weekday]').forEach(el=>el.checked=r.rule.days?.includes(Number(el.value)))}if(!guardDirty&&!staleConfig&&$('guardIdleEnabled')){const g=r.guard||{};$('guardIdleEnabled').checked=!!g.idleStopEnabled;setSelectValue($('guardIdleMinutes'),g.idleStopMinutes||30,v=>`空闲满 ${v} 分钟自动释放`);$('guardMaxEnabled').checked=!!g.maxRuntimeEnabled;setSelectValue($('guardMaxHours'),g.maxRuntimeHours||6,v=>`开机满 ${v} 小时自动释放`)}renderGuardSummary(r.guard);$('rulePreview').textContent=r.next||'规则未启用';applyServiceControls();if(currentView==='services'&&typeof ensureServiceResources==='function')ensureServiceResources();renderStartupDiagnostics(r);
  if(!driveStatusPollBusy){driveStatusPollBusy=true;serviceRead('DriveStatus').then(d=>{if(driveGeneration===driveAuthGeneration)applyDriveStatus(d)}).catch(e=>{$('driveMessage').textContent='Drive 状态读取失败：'+String(e.message||e)}).finally(()=>{driveStatusPollBusy=false})}
  if(currentView==='services'&&!document.hidden){
   if(!webAccessPollBusy){webAccessPollBusy=true;updateWebAccessStatus(r).finally(()=>{webAccessPollBusy=false})}
@@ -518,6 +560,14 @@ function syncModelConfigUI(r,spec){
   if(cSel.value!==targetCtx)cSel.value=targetCtx;
   cSel.disabled=serviceLocked;
  }
+ const loopField=$('serviceLoopField'),loopCheck=$('serviceLoopEnabled'),supportsLoop=Boolean(activeVar?.supportsLoop);
+ if(loopField){
+  loopField.hidden=!supportsLoop;
+  if(loopCheck){
+   loopCheck.checked=supportsLoop&&Boolean(r.loopEnabled);
+   loopCheck.disabled=serviceLocked||!supportsLoop;
+  }
+ }
  $('serviceModelHint').textContent=spec.modelHint||'';
 }
 function formatCtxLabel(ctx){
@@ -548,7 +598,9 @@ function renderGPUAdvisor(r,spec){
  const currentCtx=r.contextLength||spec.defaultContext||0;
  const currentAdv=matrix.find(item=>item.gpu===currentAcc)||null;
  const recAdv=matrix.find(item=>item.gpu===spec.defaultGPU&&item.fit!=='unsupported')||matrix.find(item=>item.fit==='recommended')||currentAdv;
- const selectedDesc=currentAcc+(currentVariant?' + '+currentVariant.toUpperCase():'')+(currentCtx?' + '+formatCtxLabel(currentCtx):'');
+ const currentVariantObj=(spec.variants||[]).find(v=>v.id===currentVariant);
+ const loopSuffix=(currentVariantObj?.supportsLoop&&r.loopEnabled)?' + LOOP':'';
+ const selectedDesc=currentAcc+(currentVariant?' + '+currentVariant.toUpperCase():'')+(currentCtx?' + '+formatCtxLabel(currentCtx):'')+loopSuffix;
  if(summary){
   summary.textContent=currentAdv
    ?('当前搭配：'+selectedDesc+' · '+currentAdv.speed+' · 适用：'+currentAdv.contextSweetSpot)
@@ -610,7 +662,7 @@ function sumText(adv){
 function applyServiceControls(){
  const r=serviceSnapshot;
  if(!r){
-  for(const id of ['openToybox','stopToybox','startToybox','retryToybox','wakeToybox','cancelWake','applyToyboxAccess','rotateToyboxAPIToken','copyToyboxURL','copyToyboxAPIBaseURL','copyAnthropicBaseURL','copyClaudeCodeCmd','saveTunnelConfig','clearTunnelConfig','machineType','allocPreset','allocMaxRounds','allocIntervalSec','serviceVariant','serviceContextLength']){
+  for(const id of ['openToybox','stopToybox','startToybox','retryToybox','wakeToybox','cancelWake','applyToyboxAccess','rotateToyboxAPIToken','copyToyboxURL','copyToyboxAPIBaseURL','copyAnthropicBaseURL','copyClaudeCodeCmd','saveTunnelConfig','clearTunnelConfig','machineType','allocPreset','allocMaxRounds','allocIntervalSec','serviceVariant','serviceContextLength','serviceLoopEnabled']){
    if($(id))$(id).disabled=true;
   }
   document.querySelectorAll('.service-option,.gpu-card,#ruleForm button[type=submit],#guardForm button[type=submit]').forEach(el=>{el.disabled=true});
@@ -627,6 +679,7 @@ function applyServiceControls(){
  document.querySelectorAll('.service-option').forEach(btn=>{
   const st=btn.dataset.serviceType;
   btn.classList.toggle('active',st===spec.id);
+  btn.setAttribute('aria-pressed',String(st===spec.id));
   btn.disabled=serviceLocked||(allocatedOnly&&!serviceSupportsGPU(st,acc));
  });
  if($('serviceIcon'))$('serviceIcon').textContent=spec.shortTag;
@@ -701,7 +754,7 @@ function applyServiceControls(){
  $('copyToyboxAPIBaseURL').disabled=busy||!$('toyboxAPIBaseURL').value;
  renderGuardSummary(r.guard);
  if($('anthropicAPIBlock')){
-  $('anthropicAPIBlock').hidden=['toybox','whisper','upscaler'].includes(spec.id);
+  $('anthropicAPIBlock').hidden=['toybox','whisper','upscaler','h3image','qwenimage','zimage'].includes(spec.id);
   if($('serviceModelNameBadge'))$('serviceModelNameBadge').textContent=r.modelName?('模型: '+r.modelName):'';
   const antURL=r.anthropicURL||($('toyboxAPIBaseURL').value?$('toyboxAPIBaseURL').value.replace(/\/v1$/,''):'');
   if($('anthropicBaseURL'))$('anthropicBaseURL').value=antURL;
@@ -752,7 +805,7 @@ function renderTunnelConfig(r){
 }
 function markServiceReadinessUnavailable(key){if(key===readinessInstance){readinessUnavailable=true;renderServiceReadiness(serviceSnapshot)}}
 function renderServiceReadiness(r,result){
- r=r||{};const spec=currentServiceSpec(r),isToybox=spec.id==='toybox',isTool=spec.id==='whisper'||spec.id==='upscaler';
+ r=r||{};const spec=currentServiceSpec(r),isToybox=spec.id==='toybox',isTool=spec.id==='whisper'||spec.id==='upscaler',isImage=['h3image','qwenimage','zimage'].includes(spec.id);
  const key=(r.runtime||'')+'/'+(r.remoteRoot||'');
  if(readinessInstance!==key){readinessInstance=key;readinessProgress=null;readinessUnavailable=false;$('modelMemoryEvidence').textContent='显存占用尚未获取'}
  if(result&&Object.keys(result).length){readinessProgress=result;readinessUnavailable=false}
@@ -766,16 +819,16 @@ function renderServiceReadiness(r,result){
  else {readinessLabel('weightsState',r.startupError?'尚未确认完成':r.remoteRoot?'等待下载记录':'尚未开始下载');$('weightsDetail').textContent=readinessProgress?.legacy?'此部署只提供日志，不能确认全部权重已校验。':'环境与依赖准备完成后开始下载。'}
  const modelLabels={on_demand:'尚无装载事件',loading:'正在装载模型',loaded:'最近一次装载完成',partial:'最近一次部分装载',error:'显存不足，装载失败',unknown:'装载状态暂不可读'};
  readinessLabel('modelReadyState',hasMachine?(model.phase==='on_demand'&&remote?.stage!=='online'?'尚未装载':modelLabels[model.phase]||'尚未装载'):'尚未装载',model.phase==='error'?'error':model.phase==='loaded'?'ready':'waiting');
- $('modelReadyDetail').textContent=(model.requested?model.requested+' · ':'')+(numeric(model.loadedMiB)?model.loadedMiB.toFixed(0)+' MiB · ':'')+(model.phase==='loading'?'等待引擎完成事件，不伪造装载百分比。':(isToybox?'模型按需装载或卸载；最近事件不等于当前全部常驻显卡。':isTool?'服务按任务请求加载权重，单任务空闲后即可安全释放。':'大模型常驻显存提供低延迟推理服务。'));
+ $('modelReadyDetail').textContent=(model.requested?model.requested+' · ':'')+(numeric(model.loadedMiB)?model.loadedMiB.toFixed(0)+' MiB · ':'')+(model.phase==='loading'?'等待引擎完成事件，不伪造装载百分比。':(isToybox?'模型按需装载或卸载；最近事件不等于当前全部常驻显卡。':isTool?'服务按任务请求加载权重，单任务空闲后即可安全释放。':isImage?'扩散管线按显存策略常驻或分组/NVMe 分层卸载，就绪后可直接出图。':'大模型常驻显存提供低延迟推理服务。'));
  let address=hasMachine?validToyboxURL(remote?remote.url:r.url):'';
  const healthy=hasMachine&&fresh&&remote.health&&remote.stage==='online'&&!r.stopRequested;
- let title='尚未启动',detail=isToybox?'等待 ComfyUI、Toybox 与网页连接。':isTool?('等待 '+spec.name+' 服务、安全网关与网页连接。'):'等待推理引擎、API 网关与网页连接。',tone='waiting';
+ let title='尚未启动',detail=isToybox?'等待 ComfyUI、Toybox 与网页连接。':isTool?('等待 '+spec.name+' 服务、安全网关与网页连接。'):isImage?('等待 '+spec.name+' 生图服务、安全网关与网页连接。'):'等待推理引擎、API 网关与网页连接。',tone='waiting';
  if(!hasMachine&&r.state==='lost'){title='实例已结束';detail='重新唤醒并部署后，会生成新的访问地址。'}
  else if(r.startupError&&!healthy){title='启动失败';detail=r.startupError;tone='error'}
  else if(hasMachine&&!r.remoteRoot){title='机器已唤醒，尚未部署';detail='请部署并启动；当前还不能访问服务。'}
  else if(hasMachine&&remote&&!fresh){title='状态待重新确认';detail='保留最后状态与地址，尚未确认当前在线。'}
  else if(remote?.stage==='failed'){title='部署失败';detail='请查看部署日志；机器可能仍在计费。';tone='error'}
- else if(healthy&&address&&webAccessReady){title='服务就绪，可打开网页';detail=isToybox?'ComfyUI 与 Toybox 健康检查通过，访问密码已启用。':isTool?(spec.name+' 服务与安全网关健康检查通过，Web 与 API 鉴权已启用。'):spec.name+' 推理引擎与安全网关健康检查通过，Web 与 API 鉴权已启用。';tone='ready'}
+ else if(healthy&&address&&webAccessReady){title='服务就绪，可打开网页';detail=isToybox?'ComfyUI 与 Toybox 健康检查通过，访问密码已启用。':(isTool||isImage)?(spec.name+' 服务与安全网关健康检查通过，Web 与 API 鉴权已启用。'):spec.name+' 推理引擎与安全网关健康检查通过，Web 与 API 鉴权已启用。';tone='ready'}
  else if(healthy&&!address){title='服务已启动，等待访问地址';detail=r.namedTunnel?'正在等待 Cloudflare Named Tunnel 建立固定域名连接。':'正在等待网页隧道生成 HTTPS 地址。'}
  else if(healthy){title='服务已启动，待确认网页鉴权';detail='地址已生成，等待网关确认密码与 API Token 保护。'}
  else if(remote?.stage==='online'){title='服务已启动，健康状态待确认';detail='尚未取得服务健康检查通过记录，暂不确认可用。'}
@@ -797,7 +850,7 @@ function renderServiceReadiness(r,result){
 function updateModelMemoryEvidence(name,r){if(serviceSnapshot?.runtime!==name)return;const gpu=r.gpus?.[0];$('modelMemoryEvidence').textContent=numeric(gpu?.memoryUsedBytes)&&numeric(gpu?.memoryTotalBytes)?'显存采样 '+(gpu.memoryUsedBytes/1073741824).toFixed(1)+' / '+(gpu.memoryTotalBytes/1073741824).toFixed(1)+' GiB · '+new Date().toLocaleTimeString('zh-CN'):'当前显存占用未提供'}
 
 let progressInstance='',serviceLogInstance='',serviceLogPending=false,modelObservedKey='',modelObservedSince=0;
-const deploymentPhases={preparing:'检查运行环境',repositories:'安装 ComfyUI 与插件',dependencies:'安装 Python / CUDA 依赖',building:'编译 Project Maya 引擎 (sm_120)',packing:'打包 EXL3 权重 (零拷贝)',engine_setup:'安装推理引擎',downloading:'下载模型',verifying:'校验模型 SHA-256',guides:'下载提示词指南',download_complete:'模型下载与校验完成',tunnel_setup:'配置网页连接',restoring:'恢复作品',starting_engine:'启动推理引擎',starting_web:'启动网页与 API 网关',ready:'部署完成 · 服务已就绪',error:'部署失败，保留最后进度',legacy_download:'下载模型 · 旧版仅报告文件序号'};
+const deploymentPhases={preparing:'检查运行环境',repositories:'安装 ComfyUI 与插件',dependencies:'安装 Python / CUDA 依赖',building:'编译 Project Maya 引擎 (sm_120)',packing:'打包 EXL3 权重 (零拷贝)',engine_setup:'安装推理引擎',downloading:'下载模型',verifying:'校验模型 SHA-256',configs:'同步模型配置与分词器',guides:'下载提示词指南',download_complete:'模型下载与校验完成',tunnel_setup:'配置网页连接',restoring:'恢复作品',starting_engine:'启动推理引擎',starting_web:'启动网页与 API 网关',loading_model:'装载模型至显存',ready:'部署完成 · 服务已就绪',error:'部署失败，保留最后进度',legacy_download:'下载模型 · 旧版仅报告文件序号'};
 function progressBytes(n){if(!numeric(n)||n<0)return '未知';if(n>=1073741824)return (n/1073741824).toFixed(2)+' GiB';if(n>=1048576)return (n/1048576).toFixed(1)+' MiB';if(n>=1024)return (n/1024).toFixed(1)+' KiB';return Math.floor(n)+' B'}
 function progressDuration(n){if(!numeric(n)||n<0)return '未知';n=Math.floor(n);return n>=3600?Math.floor(n/3600)+' 小时 '+Math.floor(n%3600/60)+' 分':n>=60?Math.floor(n/60)+' 分 '+n%60+' 秒':n+' 秒'}
 function renderDeploymentProgress(result){renderServiceReadiness(serviceSnapshot,result);const p=result.transfer;$('progressError').textContent=result.message||'';$('progressError').dataset.tone=/失败|过期/.test(result.message||'')?'error':'info';
@@ -810,7 +863,7 @@ function renderDeploymentProgress(result){renderServiceReadiness(serviceSnapshot
  $('progressFreshness').textContent=p.updatedAt?'进度更新于 '+new Date(p.updatedAt*1000).toLocaleTimeString('zh-CN'):'每 5 秒自动更新';
  }
  const spec=currentServiceSpec(serviceSnapshot);
- const model=result.model||{};const observationKey=(model.phase||'')+'/'+(model.requested||'');if(observationKey!==modelObservedKey){modelObservedKey=observationKey;modelObservedSince=Date.now()}const labels={on_demand:'尚无装载事件 · 首次任务时按需装载',loading:'引擎请求装载'+(model.requested?' '+model.requested:''),loaded:'引擎报告一次装载完成',partial:'引擎报告部分装载，其他权重按需使用',error:'显存不足，装载失败',unknown:'装载状态暂不可读'};$('modelLoadState').textContent=labels[model.phase]||labels.on_demand;if(model.phase==='loading')$('modelLoadState').textContent+=' · 此状态已观察 '+progressDuration((Date.now()-modelObservedSince)/1000);if(numeric(model.loadedMiB))$('modelLoadState').textContent+=' · '+model.loadedMiB.toFixed(0)+' MiB';$('modelLoadNote').textContent=model.phase==='loading'?(spec.id==='toybox'?'ComfyUI 未报告装载字节百分比，等待完成事件；可查看 ComfyUI 日志。':spec.name+' 正在向显存装载权重，可查看引擎日志。'):(spec.id==='toybox'?'模型按任务装载。这里显示最近的引擎事件，不代表全部模型常驻显存。':'服务在线后整模权重常驻显存或按策略装载，这里显示最近引擎状态事件。');
+ const model=result.model||{};const observationKey=(model.phase||'')+'/'+(model.requested||'');if(observationKey!==modelObservedKey){modelObservedKey=observationKey;modelObservedSince=Date.now()}const labels={on_demand:'尚无装载事件 · 首次任务时按需装载',loading:'引擎请求装载'+(model.requested?' '+model.requested:''),loaded:'引擎报告一次装载完成',partial:'引擎报告部分装载，其他权重按需使用',error:'显存不足，装载失败',unknown:'装载状态暂不可读'};$('modelLoadState').textContent=labels[model.phase]||labels.on_demand;if(model.phase==='loading')$('modelLoadState').textContent+=' · 此状态已观察 '+progressDuration((Date.now()-modelObservedSince)/1000);if(numeric(model.loadedMiB))$('modelLoadState').textContent+=' · '+model.loadedMiB.toFixed(0)+' MiB';$('modelLoadNote').textContent=model.phase==='loading'?(spec.id==='toybox'?'ComfyUI 未报告装载字节百分比，等待完成事件；可查看 ComfyUI 日志。':(spec.logs||[]).some(([k])=>k==='engine')?spec.name+' 正在向显存装载权重，可查看引擎日志。':spec.name+' 正在向显存装载权重，可查看服务/网关日志。'):(spec.id==='toybox'?'模型按任务装载。这里显示最近的引擎事件，不代表全部模型常驻显存。':'服务在线后整模权重常驻显存或按策略装载，这里显示最近状态事件。');
 }
 const startupPhases={queued:'启动请求已接收',checking_account:'检查 Colab 账号',checking_drive:'检查 Drive 授权与 API',checking_runtime:'连接已唤醒机器',preparing:'准备远端部署目录',replacing:'替换旧版监督进程',uploading:'上传部署脚本',restoring:'恢复 Drive 作品',launching:'启动远端安装进程',done:'等待远端安装状态',failed:'启动失败'};
 function renderStartupDiagnostics(r){
@@ -869,8 +922,8 @@ $('copyToyboxPassword').onclick=()=>run(async()=>{await call('CopyToyboxPassword
 $('showToyboxAPIToken').onclick=()=>run(async()=>{const field=$('toyboxAPIToken');if(field.type==='text'){field.type='password';$('showToyboxAPIToken').textContent='查看 Token';return}const token=await call('ToyboxAPIToken');if(currentView!=='services')return;field.value=token;field.type='text';$('showToyboxAPIToken').textContent='隐藏 Token'});
 $('copyToyboxAPIToken').onclick=()=>run(async()=>{await call('CopyToyboxAPIToken');note('OpenAI API Token 已复制。')});
 $('copyToyboxAPIBaseURL').onclick=()=>run(async()=>{await call('CopyToyboxAPIBaseURL');note('OpenAI API Base URL 已复制。')});
-$('rotateToyboxAPIToken').onclick=async()=>{if(await confirmAction('轮换 OpenAI API Token？','将生成新 API Token 并同步到远程实例（仅在任务空闲时操作，必要时短暂重启远程网关进程）。旧 Token 将立即失效，网页登录密码保持不变。'))run(async()=>{note('正在轮换 API Token，请稍候…');await call('RotateToyboxAPIToken',true);$('toyboxAPIToken').value='';$('toyboxAPIToken').type='password';$('showToyboxAPIToken').textContent='查看 Token';await updateWebAccessStatus(serviceSnapshot);note('OpenAI API Token 已轮换并同步。')})};
-$('applyToyboxAccess').onclick=async()=>{if(await confirmAction('启用或更新网页与 API 鉴权？','仅在任务空闲时操作，必要时短暂重启远程网关进程，后端引擎和机器不重建。已有浏览器会话可能需要重新登录；有任务时会拒绝更新。'))run(async()=>{note('正在启用鉴权配置，请稍候…');await call('ApplyToyboxAccess',true);await updateWebAccessStatus(serviceSnapshot);note('鉴权配置已应用，等待服务确认。')})};
+$('rotateToyboxAPIToken').onclick=async()=>{const st=currentServiceSpec(serviceSnapshot)?.id;const singleProc=['whisper','upscaler','h3image','qwenimage','zimage'].includes(st);const warn=singleProc?'将生成新 API Token 并重启远程服务网关进程（单进程图像/媒体服务会重新装载权重到显存）。旧 Token 将立即失效，网页登录密码保持不变。':'将生成新 API Token 并同步到远程实例（仅在任务空闲时操作，必要时短暂重启远程网关进程）。旧 Token 将立即失效，网页登录密码保持不变。';if(await confirmAction('轮换 OpenAI API Token？',warn))run(async()=>{note('正在轮换 API Token，请稍候…');await call('RotateToyboxAPIToken',true);$('toyboxAPIToken').value='';$('toyboxAPIToken').type='password';$('showToyboxAPIToken').textContent='查看 Token';await updateWebAccessStatus(serviceSnapshot);note('OpenAI API Token 已轮换并同步。')})};
+$('applyToyboxAccess').onclick=async()=>{const st=currentServiceSpec(serviceSnapshot)?.id;const singleProc=['whisper','upscaler','h3image','qwenimage','zimage'].includes(st);const warn=singleProc?'仅在任务空闲时操作，重启远程网关进程应用新鉴权（单进程图像/媒体服务将重新装载权重到显存）。已有浏览器会话可能需要重新登录；有任务时会拒绝更新。':'仅在任务空闲时操作，必要时短暂重启远程网关进程，后端引擎和机器不重建。已有浏览器会话可能需要重新登录；有任务时会拒绝更新。';if(await confirmAction('启用或更新网页与 API 鉴权？',warn))run(async()=>{note('正在启用鉴权配置，请稍候…');await call('ApplyToyboxAccess',true);await updateWebAccessStatus(serviceSnapshot);note('鉴权配置已应用，等待服务确认。')})};
 $('tunnelCustomURL').oninput=()=>{tunnelURLDirty=true};
 $('gotoTunnelConfig').onclick=()=>{setView('services');selectServiceTab('assets');const panel=$('tunnelConfigPanel');panel.scrollIntoView({behavior:'smooth',block:'center'});$('tunnelCustomURL').focus()};
 $('toggleTunnelToken').onclick=()=>{const field=$('tunnelTokenInput');if(field.type==='text'){field.type='password';$('toggleTunnelToken').textContent='显示';return}field.type='text';$('toggleTunnelToken').textContent='隐藏'};
@@ -929,6 +982,7 @@ const saveServiceConfigUpdate=async patch=>{
   contextLength:targetSpec.contexts?.length?(patch.contextLength!==undefined?patch.contextLength:(Number($('serviceContextLength')?.value)||0)):0,
   confirmed:Boolean(patch.confirmed),
  };
+ if(patch.loopEnabled!==undefined)next.loopEnabled=Boolean(patch.loopEnabled);
  machineConfigGeneration++;
  let ok=false;
  await run(async()=>{
@@ -998,6 +1052,13 @@ if($('serviceContextLength'))$('serviceContextLength').onchange=async()=>{
  if(busy){applyServiceControls();return}
  if(serviceSnapshot?.rule?.enabled&&!await confirmAction('更改定时启动的上下文长度？','后续定时启动将使用上下文长度 '+ctx+'。当前不会申请实例。')){applyServiceControls();return}
  await saveServiceConfigUpdate({serviceType:st,accelerator:$('machineType').value,variant:$('serviceVariant')?.value||'',contextLength:ctx,confirmed:true});
+};
+if($('serviceLoopEnabled'))$('serviceLoopEnabled').onchange=async()=>{
+ const st=serviceSnapshot?.serviceType||'toybox';
+ const loopEnabled=Boolean($('serviceLoopEnabled').checked);
+ if(busy){applyServiceControls();return}
+ if(serviceSnapshot?.rule?.enabled&&!await confirmAction('更改定时启动的 Loop (2 steps) 设置？','后续定时启动将'+(loopEnabled?'启用 Loop (2 steps)（关闭 MTP 提速）':'关闭 Loop（启用 MTP 提速）')+'。当前不会申请实例。')){applyServiceControls();return}
+ await saveServiceConfigUpdate({serviceType:st,accelerator:$('machineType').value,variant:$('serviceVariant')?.value||'',contextLength:Number($('serviceContextLength')?.value)||0,loopEnabled,confirmed:true});
 };
 if($('copyAnthropicBaseURL'))$('copyAnthropicBaseURL').onclick=()=>run(async()=>{await copyLocalText($('anthropicBaseURL').value);note('Anthropic Base URL 已复制。')});
 if($('copyClaudeCodeCmd'))$('copyClaudeCodeCmd').onclick=()=>run(async()=>{

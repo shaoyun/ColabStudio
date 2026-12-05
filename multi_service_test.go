@@ -34,8 +34,8 @@ func TestG4MachineTypeAndAssignPath(t *testing.T) {
 		t.Fatalf("expected Upscaler on T4 to succeed, got %+v, %v", opt, err)
 	}
 	catalog := serviceCatalogList()
-	if len(catalog) != 7 {
-		t.Fatalf("expected 7 services in catalog, got %d", len(catalog))
+	if len(catalog) != 10 {
+		t.Fatalf("expected 10 services in catalog, got %d", len(catalog))
 	}
 	if catalog[0].GPUMatrix[0].CUHourly == "" {
 		t.Fatal("expected CUHourly rate label on GPU matrix cards")
@@ -101,14 +101,14 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 	_, s, m, _ := setupIsolatedTestEnv(t, "tok-catalog-123456", nil)
 
 	catalog := s.ServiceCatalog()
-	if len(catalog) != 7 {
-		t.Fatalf("ServiceCatalog len = %d, want 7", len(catalog))
+	if len(catalog) != 10 {
+		t.Fatalf("ServiceCatalog len = %d, want 10", len(catalog))
 	}
 	byID := map[string]ServiceSpec{}
 	for _, spec := range catalog {
 		byID[spec.ID] = spec
 	}
-	if !byID[ServiceTypeToybox].RequiresDrive || byID[ServiceTypeGLM53].RequiresDrive || byID[ServiceTypeQwen38].RequiresDrive || byID[ServiceTypeQwen4].RequiresDrive || byID[ServiceTypeInkling2].RequiresDrive || byID[ServiceTypeWhisper].RequiresDrive || byID[ServiceTypeUpscaler].RequiresDrive {
+	if !byID[ServiceTypeToybox].RequiresDrive || byID[ServiceTypeGLM53].RequiresDrive || byID[ServiceTypeQwen38].RequiresDrive || byID[ServiceTypeQwen4].RequiresDrive || byID[ServiceTypeInkling2].RequiresDrive || byID[ServiceTypeWhisper].RequiresDrive || byID[ServiceTypeUpscaler].RequiresDrive || byID[ServiceTypeH3Image].RequiresDrive || byID[ServiceTypeQwenImage].RequiresDrive || byID[ServiceTypeZImage].RequiresDrive {
 		t.Fatalf("unexpected RequiresDrive flags: %+v", byID)
 	}
 
@@ -208,6 +208,19 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 	if opt, err := validateServiceConfig(ServiceTypeQwen4, "L4", "strata", 524288); err != nil || opt.Variant != "strata_balanced" {
 		t.Fatalf("expected legacy alias strata -> strata_balanced, got %+v, %v", opt, err)
 	}
+
+	// Image generation services validation (MiniMax-H3-Image, Qwen-Image-2.1, Z-Image-Turbo)
+	for _, st := range []string{ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage} {
+		if _, err := validateServiceConfig(st, "T4", "", 0); err == nil {
+			t.Fatalf("expected %s to reject T4", st)
+		}
+		for _, okAcc := range []string{"L4", "A100", "H100", "G4"} {
+			opt, err := validateServiceConfig(st, okAcc, "", 0)
+			if err != nil || opt.Accelerator != okAcc {
+				t.Fatalf("expected %s on %s valid, got %+v, %v", st, okAcc, opt, err)
+			}
+		}
+	}
 	if normalizeServiceType("qwen4-35b-a3b") != ServiceTypeQwen4 {
 		t.Fatalf("normalizeServiceType qwen4-35b-a3b = %q", normalizeServiceType("qwen4-35b-a3b"))
 	}
@@ -219,6 +232,36 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 	}
 	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwen4, Variant: "strata_ultra"}); got != "qwen4-35b-a3b-ultra" {
 		t.Fatalf("serviceModelName qwen4 strata_ultra = %q", got)
+	}
+
+	// LoopEnabled toggle: supported only on Qwen4 Strata tiers, cleared when switching to GGUF or other service.
+	loopTrue := true
+	if err := s.SaveServiceConfig(ServiceConfigInput{ServiceType: ServiceTypeQwen4, Accelerator: "A100", Variant: "strata_balanced", ContextLength: 131072, LoopEnabled: &loopTrue}); err != nil {
+		t.Fatalf("enable loop on qwen4 strata_balanced: %v", err)
+	}
+	if !m.get().LoopEnabled {
+		t.Fatal("expected LoopEnabled=true on qwen4 strata_balanced")
+	}
+	if err := s.SaveServiceConfig(ServiceConfigInput{ServiceType: ServiceTypeQwen4, Accelerator: "A100", Variant: "gguf_q4xl", ContextLength: 262144}); err != nil {
+		t.Fatalf("switch qwen4 to gguf_q4xl: %v", err)
+	}
+	if m.get().LoopEnabled {
+		t.Fatal("expected LoopEnabled cleared when switching to gguf_q4xl")
+	}
+	if err := s.SaveServiceConfig(ServiceConfigInput{ServiceType: ServiceTypeQwen4, Accelerator: "L4", Variant: "strata_balanced", ContextLength: 131072, LoopEnabled: &loopTrue}); err != nil {
+		t.Fatalf("re-enable loop on qwen4 strata_balanced: %v", err)
+	}
+	if err := s.SaveMachineType("A100", true); err != nil {
+		t.Fatalf("SaveMachineType(A100) while loop enabled: %v", err)
+	}
+	if err := s.SaveServiceConfig(ServiceConfigInput{ServiceType: ServiceTypeQwen38, Accelerator: "L4", Variant: "gguf", ContextLength: 131072}); err != nil {
+		t.Fatalf("switch away to qwen38: %v", err)
+	}
+	if err := s.SaveServiceConfig(ServiceConfigInput{ServiceType: ServiceTypeQwen4}); err != nil {
+		t.Fatalf("switch back to qwen4 after SaveMachineType: %v", err)
+	}
+	if !m.get().LoopEnabled {
+		t.Fatal("expected LoopEnabled=true preserved in preset after SaveMachineType")
 	}
 
 	// Preset preservation across switches
@@ -280,12 +323,26 @@ func TestLegacyRecordNormalizationAndLockfileParity(t *testing.T) {
 	if normQ4.ServiceType != ServiceTypeQwen4 || normQ4.Variant != "strata_balanced" || normQ4.ContextLength != 524288 {
 		t.Fatalf("normalizeRecord qwen4 legacy = %+v", normQ4)
 	}
+	if got := normalizeServiceType("MiniMaxAI/MiniMax-H3-Image"); got != ServiceTypeH3Image {
+		t.Fatalf("normalizeServiceType MiniMax-H3-Image = %q", got)
+	}
+	if got := normalizeServiceType("Qwen-Image-2.1"); got != ServiceTypeQwenImage {
+		t.Fatalf("normalizeServiceType Qwen-Image-2.1 = %q", got)
+	}
+	if got := normalizeServiceType("Z-Image-Turbo"); got != ServiceTypeZImage {
+		t.Fatalf("normalizeServiceType Z-Image-Turbo = %q", got)
+	}
 
 	for st, expectedVer := range map[string]string{
-		ServiceTypeGLM53:    glm53Version,
-		ServiceTypeQwen38:   qwen38Version,
-		ServiceTypeQwen4:    qwen4Version,
-		ServiceTypeInkling2: inkling2Version,
+		ServiceTypeGLM53:     glm53Version,
+		ServiceTypeQwen38:    qwen38Version,
+		ServiceTypeQwen4:     qwen4Version,
+		ServiceTypeInkling2:  inkling2Version,
+		ServiceTypeWhisper:   whisperVersion,
+		ServiceTypeUpscaler:  upscalerVersion,
+		ServiceTypeH3Image:   h3ImageVersion,
+		ServiceTypeQwenImage: qwenImageVersion,
+		ServiceTypeZImage:    zImageVersion,
 	} {
 		files := serviceDeployFiles(st)
 		lockSrc, ok := files["lock.json"]
@@ -321,6 +378,36 @@ func TestLLMModelLoadProgressLogsAndTemplates(t *testing.T) {
 	}
 	if st := parseLLMModelLoad("torch.OutOfMemoryError: CUDA out of memory", "Qwen/Qwen3.8-27B"); st.Phase != "error" {
 		t.Fatalf("expected error phase, got %+v", st)
+	}
+	if st := parseLLMModelLoad("[ImageServer] Model loaded: Qwen/Qwen-Image-2.1", "Qwen/Qwen-Image-2.1"); st.Phase != "loaded" {
+		t.Fatalf("expected image loaded phase, got %+v", st)
+	}
+	if st := parseLLMModelLoad("[ImageServer] Model ready: Tongyi-MAI/Z-Image-Turbo", "Tongyi-MAI/Z-Image-Turbo"); st.Phase != "loaded" {
+		t.Fatalf("expected image model ready phase, got %+v", st)
+	}
+	if st := parseLLMModelLoad("[ImageServer] Load failed: CUDA out of memory", "MiniMaxAI/MiniMax-H3-Image"); st.Phase != "error" {
+		t.Fatalf("expected image load failed phase, got %+v", st)
+	}
+	if err := validateTransfer(&TransferProgress{
+		Phase:          "downloading",
+		CurrentFile:    "transformer_diffusers_diffusion_pytorch_model-00001-of-00012.safetensors",
+		FileIndex:      1,
+		TotalFiles:     7,
+		VerifiedFiles:  0,
+		CurrentBytes:   1024,
+		FileBytes:      4096,
+		CompletedBytes: 1024,
+		TotalBytes:     8192,
+	}); err != nil {
+		t.Fatalf("expected sanitized image transfer filename to pass validateTransfer: %v", err)
+	}
+	if err := validateTransfer(&TransferProgress{
+		Phase:       "downloading",
+		CurrentFile: "transformer/diffusers_model.safetensors",
+		FileIndex:   1,
+		TotalFiles:  7,
+	}); err == nil {
+		t.Fatal("expected un-sanitized slash filename to fail validateTransfer")
 	}
 
 	now := time.Now()
@@ -359,6 +446,15 @@ func TestLLMModelLoadProgressLogsAndTemplates(t *testing.T) {
 	}
 	if got := serviceSupervisorTemplate(ServiceTypeToybox); got != "templates/toybox_supervisor.py" {
 		t.Fatalf("supervisor template toybox = %q", got)
+	}
+	for _, imgType := range []string{ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage} {
+		if got := serviceSupervisorTemplate(imgType); got != "templates/image_supervisor.py" {
+			t.Fatalf("supervisor template %s = %q", imgType, got)
+		}
+		imgKinds := serviceAllowedLogKinds(imgType)
+		if !imgKinds["deployment"] || !imgKinds["gateway"] || !imgKinds["tunnel"] || imgKinds["engine"] || imgKinds["comfyui"] {
+			t.Fatalf("unexpected %s allowed log kinds: %+v", imgType, imgKinds)
+		}
 	}
 
 	llmKinds := serviceAllowedLogKinds(ServiceTypeInkling2)
@@ -491,10 +587,10 @@ func TestWebServerMultiServiceRESTEndpoints(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"qwen4","accelerator":"A100","variant":"strata_balanced","contextLength":524288}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"qwen4","accelerator":"A100","variant":"strata_balanced","contextLength":524288,"loopEnabled":true}`))
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-balanced"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-balanced"`) || !strings.Contains(rec.Body.String(), `"loopEnabled":true`) {
 		t.Fatalf("config qwen4 = %d: %s", rec.Code, rec.Body.String())
 	}
 	rq4 := m.get()
@@ -887,7 +983,7 @@ func TestWhisperAndUpscalerStatusOmitsAnthropicURLAndTwoPhaseToyboxStop(t *testi
 	seedLoggedInAccount(t, s, false)
 	h := srv.Handler()
 
-	for _, st := range []string{ServiceTypeWhisper, ServiceTypeUpscaler} {
+	for _, st := range []string{ServiceTypeWhisper, ServiceTypeUpscaler, ServiceTypeH3Image, ServiceTypeQwenImage, ServiceTypeZImage} {
 		def := defaultServiceOption(st)
 		if err := m.put(ServiceRecord{
 			ID:          "tool-" + st,
@@ -980,5 +1076,119 @@ func TestWhisperAndUpscalerStatusOmitsAnthropicURLAndTwoPhaseToyboxStop(t *testi
 	}
 	if recTB.BackupNonce == "" || len(actions) != 2 || actions[1] != "backup" {
 		t.Fatalf("expected backup after remote confirmed draining, actions=%v nonce=%q", actions, recTB.BackupNonce)
+	}
+}
+
+func TestImageServicesModelNameProgressRESTAndWebSecurity(t *testing.T) {
+	// 1. serviceModelName for all 3 image services
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeH3Image}); got != "MiniMaxAI/MiniMax-H3-Image" {
+		t.Fatalf("serviceModelName h3image = %q", got)
+	}
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwenImage}); got != "Qwen/Qwen-Image-2.1" {
+		t.Fatalf("serviceModelName qwenimage = %q", got)
+	}
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeZImage}); got != "Tongyi-MAI/Z-Image-Turbo" {
+		t.Fatalf("serviceModelName zimage = %q", got)
+	}
+
+	// 2. REST /api/v1/service/config switching & preset preservation
+	const testToken = "tok-img-rest-123456"
+	srv, s, m, _ := setupIsolatedTestEnv(t, testToken, func(req *http.Request) (*http.Response, error) {
+		u := req.URL.String()
+		if strings.Contains(u, "/oauth2/v2/userinfo") {
+			return mockJSONResponse(http.StatusOK, map[string]string{"email": "tester@example.com", "name": "Tester"}), nil
+		}
+		return mockJSONResponse(http.StatusOK, map[string]any{}), nil
+	})
+	seedLoggedInAccount(t, s, false)
+	h := srv.Handler()
+
+	// Reject T4 for image services
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"h3image","accelerator":"T4"}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("h3image on T4 = %d, want 409 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Switch to h3image (A100), then qwenimage (H100), then zimage (L4), then back to h3image to check preset
+	for _, tc := range []struct {
+		body      string
+		wantAcc   string
+		wantModel string
+	}{
+		{`{"serviceType":"h3image","accelerator":"A100"}`, "A100", "MiniMaxAI/MiniMax-H3-Image"},
+		{`{"serviceType":"qwenimage","accelerator":"H100"}`, "H100", "Qwen/Qwen-Image-2.1"},
+		{`{"serviceType":"zimage","accelerator":"L4"}`, "L4", "Tongyi-MAI/Z-Image-Turbo"},
+	} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"accelerator":"`+tc.wantAcc+`"`) || !strings.Contains(rec.Body.String(), `"modelName":"`+tc.wantModel+`"`) {
+			t.Fatalf("POST %s = %d: %s", tc.body, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"h3image"}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"accelerator":"A100"`) {
+		t.Fatalf("expected h3image preset A100 preserved, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if m.get().ServicePresets[ServiceTypeQwenImage].Accelerator != "H100" {
+		t.Fatalf("expected qwenimage preset H100 preserved, got %+v", m.get().ServicePresets[ServiceTypeQwenImage])
+	}
+
+	// 3. syncRemoteWebAccess uploads image_server.py + toybox_auth.py + web-auth.json and uses executeOwned cleanly
+	oldHTTP := httpClient
+	oldRunCode := runCode
+	t.Cleanup(func() {
+		httpClient = oldHTTP
+		runCode = oldRunCode
+	})
+	var uploaded []string
+	var executedCode string
+	httpClient = &http.Client{Transport: serviceRoundTrip(func(req *http.Request) (*http.Response, error) {
+		p := req.URL.Path
+		switch {
+		case req.Method == http.MethodPut && strings.Contains(p, "/api/contents/"):
+			uploaded = append(uploaded, p)
+			return mockJSONResponse(http.StatusOK, map[string]any{"path": p}), nil
+		case req.Method == http.MethodPost && strings.HasSuffix(p, "/api/kernels"):
+			return mockJSONResponse(http.StatusCreated, map[string]any{"id": "kern-img-1"}), nil
+		case req.Method == http.MethodDelete && strings.Contains(p, "/api/kernels/"):
+			return mockJSONResponse(http.StatusNoContent, map[string]any{}), nil
+		default:
+			return mockJSONResponse(http.StatusOK, map[string]any{}), nil
+		}
+	})}
+	runCode = func(_ runtimeProxy, kernel, code string, untilBusy bool) error {
+		if kernel != "kern-img-1" || untilBusy {
+			t.Fatalf("unexpected runCode args: kernel=%q untilBusy=%v", kernel, untilBusy)
+		}
+		executedCode = code
+		return nil
+	}
+
+	imgRec := ServiceRecord{
+		ID:          "svc_h3img-1",
+		Binding:     accountBinding("tester@example.com"),
+		ServiceType: ServiceTypeH3Image,
+		RemoteRoot:  "content/.colabstudio/svc_h3img-1",
+	}
+	if err := syncRemoteWebAccess(runtimeProxy{URL: "https://img-proxy.r.colab.dev", Token: "proxy-tok"}, imgRec, "web-pass-1234", "sk-toybox-img-token-1234"); err != nil {
+		t.Fatalf("syncRemoteWebAccess(h3image): %v", err)
+	}
+	joined := strings.Join(uploaded, "\n")
+	for _, want := range []string{"toybox_auth.py.staging", "image_server.py.staging", "web-auth.json.staging"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected upload of %q in %v", want, uploaded)
+		}
+	}
+	if !strings.Contains(executedCode, `"image_server.py"`) || !strings.Contains(executedCode, "auth-status.json") {
+		t.Fatalf("unexpected syncRemoteWebAccess verification script:\n%s", executedCode)
 	}
 }
