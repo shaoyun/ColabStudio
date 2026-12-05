@@ -1,5 +1,5 @@
 {
-  "version": "85a51187d937d87d799be9a10fa30732ee31432c",
+  "version": "e41f3637798568c4e0f7844bf14c217bbbe0f69e",
   "llama_cpp": {
     "fallback_tag": "b12977",
     "cuda_prefix": "ubuntu-cuda-12.",
@@ -7,42 +7,87 @@
     "fallback_cudart_sha256": "55bdcd57443b431f9397a7256dc9d292ceb9b001e452405be0d72662bc948964"
   },
   "strata": {
-    "release_tag": "v0.2.25",
-    "pr_number": 7774,
-    "pr_commit": "ac85058cad203cbd5aa2ea726fe2156a162eb0ef",
-    "pr_source_url": "https://github.com/saatvik-viniak/Strata/archive/ac85058cad203cbd5aa2ea726fe2156a162eb0ef.tar.gz",
+    "release_tag": "v0.2.26",
     "control": {
-      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.25/strata-control-0.1.73-linux-x86_64.tar.gz",
-      "sha256": "abb73b42dabb520b5bf849424fb5e08da004e1df2ed5debada09bf28ce2b3377"
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74.1-linux-x86_64.tar.gz",
+      "sha256": "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd"
     },
-    "min_disk_gib": 68,
-    "min_vram_gib": 15.0,
-    "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-    "revision": "85a51187d937d87d799be9a10fa30732ee31432c",
-    "files": [
+    "engine_cuda12": {
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-q4-lite-0.1.74-linux-x86_64-cuda-cuda12.tar.gz",
+      "sha256": "7aeaccedbf7bae025bdebfabde204957a2817adccb68bd4b9a2a710f2114567e"
+    },
+    "engine_cuda13": {
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-q4-lite-0.1.74-linux-x86_64-cuda-cuda13.tar.gz",
+      "sha256": "5247077894851509c3d8f2cb44f4d67a7bcdf780b5cd0050cf767868f6090ebd"
+    },
+    "repo": "strata-engine/Qwen4-35B-A3B-Strata",
+    "revision": "e41f3637798568c4e0f7844bf14c217bbbe0f69e",
+    "packs": {
+      "strata_compact": {
+        "build": "Compact",
+        "file": "Qwen4-35B-A3B-Compact.strata",
+        "size": 11489329152,
+        "sha256": "57bd0ebba1813cbbc0677803fe63ea35a09bb6131273da765a8a2dde979a4829",
+        "min_disk_gib": 30,
+        "min_vram_gib": 6.0,
+        "model_id": "qwen4-35b-a3b-compact"
+      },
+      "strata_balanced": {
+        "build": "Balanced",
+        "file": "Qwen4-35B-A3B-Balanced.strata",
+        "size": 22636199936,
+        "sha256": "8f2ee55fe78b42653909e2d21caa8a120e7e9cf055b4af30506b2beca1340be7",
+        "min_disk_gib": 42,
+        "min_vram_gib": 12.0,
+        "model_id": "qwen4-35b-a3b-balanced"
+      },
+      "strata_ultra": {
+        "build": "Ultra",
+        "file": "Qwen4-35B-A3B-Ultra.strata",
+        "size": 28078309376,
+        "sha256": "63c6473c4e561457590e9b209ad6b0366011a60fdec12f6d74781e2bb2205438",
+        "min_disk_gib": 48,
+        "min_vram_gib": 15.0,
+        "model_id": "qwen4-35b-a3b-ultra"
+      }
+    },
+    "ple": {
+      "Q4": {
+        "file": "Qwen4-35B-A3B-PLE-Q4.gguf",
+        "size": 11520226288,
+        "sha256": "2d98fe1c307fa80497dfc5e10ac47afddee0154a210f420431fe51831cda2c60"
+      },
+      "Q8": {
+        "file": "Qwen4-35B-A3B-PLE-Q8_0.gguf",
+        "size": 21760423792,
+        "sha256": "d40e5a44c5859d1a9c215c219feb1108d212898f8f3b74565703e3147d7bbf56"
+      }
+    },
+    "mtp": {
+      "file": "Qwen4-35B-A3B-MTP.strata",
+      "size": 375226368,
+      "sha256": "a88c15d27b271bb379ff03755c49bea761d5c17ec55ddb0b3ef36e1a3eebcbc2"
+    },
+    "tokenizer_files": [
       {
-        "role": "shard1",
-        "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
-        "size": 23664328800,
-        "sha256": "e726deb276e49404c7f4c9f9b095755f658504fc7a2debd81c23f50be45f7d76"
+        "file": "tokenizer/tokenizer.json",
+        "size": 13305274,
+        "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
       },
       {
-        "role": "shard2",
-        "file": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
-        "size": 11520258240,
-        "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        "file": "tokenizer/tokenizer_config.json",
+        "size": 8645,
+        "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
       },
       {
-        "role": "mtp",
-        "file": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf",
-        "size": 2006805984,
-        "sha256": "397b01d27efe1fc0f3f53bafb33f9d4f065cb1c22d7e4b5d042823e03b571f89"
+        "file": "tokenizer/chat_template.jinja",
+        "size": 11897,
+        "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
       },
       {
-        "role": "mmproj",
-        "file": "mmproj-BF16.gguf",
-        "size": 902822144,
-        "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
+        "file": "tokenizer/generation_config.json",
+        "size": 201,
+        "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
       }
     ]
   },

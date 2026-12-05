@@ -1,10 +1,10 @@
 {
-  "version": "5623ceb47d7a01db827460ce1c23e7818a756625",
+  "version": "5623ceb47d7a01db827460ce1c23e7818a756626",
   "strata": {
-    "release_tag": "v0.2.25",
+    "release_tag": "v0.2.26",
     "control": {
-      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.25/strata-control-0.1.73-linux-x86_64.tar.gz",
-      "sha256": "abb73b42dabb520b5bf849424fb5e08da004e1df2ed5debada09bf28ce2b3377"
+      "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.26/strata-control-0.1.74.1-linux-x86_64.tar.gz",
+      "sha256": "62de4006570bc270df2aae22432e78506812d99f9cfd2062d8d7d6798b12f7bd"
     },
     "engine_cuda12": {
       "url": "https://github.com/Niko1221/Strata/releases/download/v0.2.25/strata-inkling-0.1.73-linux-x86_64-cuda-cuda12.tar.gz",

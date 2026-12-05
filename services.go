@@ -395,6 +395,12 @@ func normalizeRecord(r ServiceRecord) ServiceRecord {
 	r.ServiceType = normalizeServiceType(r.ServiceType)
 	r.AllocPolicy = normalizeAllocationPolicy(r.AllocPolicy)
 	r.Guard = normalizeServiceGuard(r.Guard)
+	if r.ServiceType == ServiceTypeQwen4 && strings.EqualFold(strings.TrimSpace(r.Variant), "strata") {
+		r.Variant = "strata_balanced"
+		if r.ContextLength == 1048576 {
+			r.ContextLength = 524288
+		}
+	}
 	if opt, err := validateServiceConfig(r.ServiceType, r.Accelerator, r.Variant, r.ContextLength); err == nil {
 		r.Accelerator = opt.Accelerator
 		r.Variant = opt.Variant

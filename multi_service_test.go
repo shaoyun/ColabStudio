@@ -170,8 +170,13 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 	}
 
 	// Qwen4-35B-A3B validation
-	if _, err := validateServiceConfig(ServiceTypeQwen4, "T4", "gguf_iq4xs", 131072); err == nil {
-		t.Fatal("expected qwen4 to reject T4")
+	if opt, err := validateServiceConfig(ServiceTypeQwen4, "T4", "strata_compact", 131072); err != nil || opt.Accelerator != "T4" || opt.Variant != "strata_compact" {
+		t.Fatalf("expected qwen4 T4 strata_compact valid, got %+v, %v", opt, err)
+	}
+	for _, badVar := range []string{"gguf_iq4xs", "strata_balanced", "strata_ultra"} {
+		if _, err := validateServiceConfig(ServiceTypeQwen4, "T4", badVar, 131072); err == nil {
+			t.Fatalf("expected qwen4 T4 to reject %s", badVar)
+		}
 	}
 	if _, err := validateServiceConfig(ServiceTypeQwen4, "L4", "bad_variant", 131072); err == nil {
 		t.Fatal("expected qwen4 to reject invalid variant")
@@ -179,7 +184,18 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 	if _, err := validateServiceConfig(ServiceTypeQwen4, "L4", "gguf_iq4xs", 32768); err == nil {
 		t.Fatal("expected qwen4 to reject 32768 context")
 	}
-	for _, v := range []string{"gguf_iq4xs", "gguf_q4xl", "gguf_q3xl", "strata"} {
+	for _, v := range []string{"strata_compact", "strata_balanced", "strata_ultra"} {
+		if _, err := validateServiceConfig(ServiceTypeQwen4, "L4", v, 1048576); err == nil {
+			t.Fatalf("expected qwen4 %s to reject 1M (1048576) context", v)
+		}
+		for _, ctx := range []int{65536, 131072, 262144, 524288} {
+			opt, err := validateServiceConfig(ServiceTypeQwen4, "A100", v, ctx)
+			if err != nil || opt.Accelerator != "A100" || opt.Variant != v || opt.ContextLength != ctx {
+				t.Fatalf("expected qwen4 %s (A100, %d) valid: %+v, %v", v, ctx, opt, err)
+			}
+		}
+	}
+	for _, v := range []string{"gguf_iq4xs", "gguf_q4xl", "gguf_q3xl"} {
 		for _, okAcc := range []string{"L4", "A100", "H100", "G4"} {
 			for _, ctx := range []int{65536, 131072, 262144, 524288, 1048576} {
 				opt, err := validateServiceConfig(ServiceTypeQwen4, okAcc, v, ctx)
@@ -189,11 +205,20 @@ func TestServiceCatalogValidationAndPresetPreservation(t *testing.T) {
 			}
 		}
 	}
+	if opt, err := validateServiceConfig(ServiceTypeQwen4, "L4", "strata", 524288); err != nil || opt.Variant != "strata_balanced" {
+		t.Fatalf("expected legacy alias strata -> strata_balanced, got %+v, %v", opt, err)
+	}
 	if normalizeServiceType("qwen4-35b-a3b") != ServiceTypeQwen4 {
 		t.Fatalf("normalizeServiceType qwen4-35b-a3b = %q", normalizeServiceType("qwen4-35b-a3b"))
 	}
-	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwen4, Variant: "strata"}); got != "qwen4-35b-a3b-strata" {
-		t.Fatalf("serviceModelName qwen4 strata = %q", got)
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwen4, Variant: "strata_compact"}); got != "qwen4-35b-a3b-compact" {
+		t.Fatalf("serviceModelName qwen4 strata_compact = %q", got)
+	}
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwen4, Variant: "strata_balanced"}); got != "qwen4-35b-a3b-balanced" {
+		t.Fatalf("serviceModelName qwen4 strata_balanced = %q", got)
+	}
+	if got := serviceModelName(ServiceRecord{ServiceType: ServiceTypeQwen4, Variant: "strata_ultra"}); got != "qwen4-35b-a3b-ultra" {
+		t.Fatalf("serviceModelName qwen4 strata_ultra = %q", got)
 	}
 
 	// Preset preservation across switches
@@ -251,9 +276,9 @@ func TestLegacyRecordNormalizationAndLockfileParity(t *testing.T) {
 		t.Fatalf("normalizeRecord qwen38 = %+v", normQ)
 	}
 
-	normQ4 := normalizeRecord(ServiceRecord{ServiceType: "qwen4-35b-a3b", Accelerator: "L4", Variant: "strata"})
-	if normQ4.ServiceType != ServiceTypeQwen4 || normQ4.ContextLength != 131072 {
-		t.Fatalf("normalizeRecord qwen4 = %+v", normQ4)
+	normQ4 := normalizeRecord(ServiceRecord{ServiceType: "qwen4-35b-a3b", Accelerator: "A100", Variant: "strata", ContextLength: 1048576})
+	if normQ4.ServiceType != ServiceTypeQwen4 || normQ4.Variant != "strata_balanced" || normQ4.ContextLength != 524288 {
+		t.Fatalf("normalizeRecord qwen4 legacy = %+v", normQ4)
 	}
 
 	for st, expectedVer := range map[string]string{
@@ -456,12 +481,20 @@ func TestWebServerMultiServiceRESTEndpoints(t *testing.T) {
 		t.Fatalf("credentials = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 5.5 POST /api/v1/service/config valid qwen4 strata 1M on A100 & GET /api/v1/service/credentials
+	// 5.5 POST /api/v1/service/config valid qwen4 strata_balanced 512K on A100, rejects 1M on strata_balanced & GET /api/v1/service/credentials
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"qwen4","accelerator":"A100","variant":"strata","contextLength":1048576}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"qwen4","accelerator":"A100","variant":"strata_balanced","contextLength":1048576}`))
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-strata"`) {
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("invalid qwen4 strata_balanced 1M = %d, want 409 (%s)", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/service/config", strings.NewReader(`{"serviceType":"qwen4","accelerator":"A100","variant":"strata_balanced","contextLength":524288}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-balanced"`) {
 		t.Fatalf("config qwen4 = %d: %s", rec.Code, rec.Body.String())
 	}
 	rq4 := m.get()
@@ -473,7 +506,7 @@ func TestWebServerMultiServiceRESTEndpoints(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/service/credentials", nil)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"serviceType":"qwen4"`) || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-strata"`) || !strings.Contains(rec.Body.String(), `"anthropicBaseURL":"https://qwen4-test.trycloudflare.com"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"serviceType":"qwen4"`) || !strings.Contains(rec.Body.String(), `"modelName":"qwen4-35b-a3b-balanced"`) || !strings.Contains(rec.Body.String(), `"anthropicBaseURL":"https://qwen4-test.trycloudflare.com"`) {
 		t.Fatalf("qwen4 credentials = %d: %s", rec.Code, rec.Body.String())
 	}
 

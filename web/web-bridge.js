@@ -649,7 +649,7 @@
       '# 2. 一键开启托管服务（支持 serviceType: toybox|glm53|qwen38|qwen4|inkling2|whisper|upscaler、accelerator、variant、contextLength、wait:true）',
       `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"glm53","accelerator":"G4","variant":"2.51","contextLength":131072}' "${base}/api/v1/service/start"`,
       `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"qwen38","accelerator":"L4","variant":"gguf","contextLength":131072}' "${base}/api/v1/service/start"`,
-      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"qwen4","accelerator":"L4","variant":"gguf_iq4xs","contextLength":131072}' "${base}/api/v1/service/start"`,
+      `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"qwen4","accelerator":"L4","variant":"strata_balanced","contextLength":131072}' "${base}/api/v1/service/start"`,
       `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"inkling2","accelerator":"A100","variant":"sq20","contextLength":65536}' "${base}/api/v1/service/start"`,
       `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"whisper","accelerator":"T4","variant":"large-v3-turbo"}' "${base}/api/v1/service/start"`,
       `curl -fsS -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" -d '{"serviceType":"upscaler","accelerator":"L4","variant":"x4v3"}' "${base}/api/v1/service/start"`,

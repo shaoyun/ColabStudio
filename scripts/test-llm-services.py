@@ -501,8 +501,8 @@ class Qwen38Tests(unittest.TestCase):
 class Inkling2Tests(unittest.TestCase):
     def test_build_strata_config_and_gateway_title(self):
         lock_data = json.loads((ROOT_DIR / 'templates' / 'inkling2-lock.json').read_text(encoding='utf-8'))
-        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.25')
-        self.assertIn('strata-control-0.1.73', lock_data['strata']['control']['url'])
+        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.26')
+        self.assertIn('strata-control-0.1.74.1', lock_data['strata']['control']['url'])
         self.assertIn('strata-inkling-0.1.73', lock_data['strata']['engine_cuda12']['url'])
         self.assertEqual(lock_data['llama_cpp']['fallback_tag'], 'b12977')
         packs = lock_data['strata']['packs']
@@ -562,12 +562,28 @@ class Inkling2Tests(unittest.TestCase):
 class Qwen4Tests(unittest.TestCase):
     def test_qwen4_lock_and_planner(self):
         lock_data = json.loads((ROOT_DIR / 'templates' / 'qwen4-lock.json').read_text(encoding='utf-8'))
-        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.25')
-        self.assertEqual(lock_data['strata']['pr_number'], 7774)
+        self.assertEqual(lock_data['strata']['release_tag'], 'v0.2.26')
+        self.assertIn('strata-control-0.1.74.1', lock_data['strata']['control']['url'])
+        self.assertIn('strata-q4-lite-0.1.74', lock_data['strata']['engine_cuda12']['url'])
+        self.assertIn('strata-q4-lite-0.1.74', lock_data['strata']['engine_cuda13']['url'])
+        self.assertEqual(lock_data['strata']['repo'], 'strata-engine/Qwen4-35B-A3B-Strata')
+        self.assertEqual(set(lock_data['strata']['packs'].keys()), {'strata_compact', 'strata_balanced', 'strata_ultra'})
+        self.assertEqual(set(lock_data['strata']['ple'].keys()), {'Q4', 'Q8'})
         self.assertEqual(lock_data['llama_cpp']['fallback_tag'], 'b12977')
         self.assertEqual(set(lock_data['gguf']['variants'].keys()), {'gguf_iq4xs', 'gguf_q4xl', 'gguf_q3xl'})
-        for fitem in lock_data['strata']['files']:
-            self.assertEqual(len(fitem['sha256']), 64)
+        for pitem in lock_data['strata']['packs'].values():
+            self.assertEqual(len(pitem['sha256']), 64)
+        for pitem in lock_data['strata']['ple'].values():
+            self.assertEqual(len(pitem['sha256']), 64)
+        self.assertEqual(len(lock_data['strata']['mtp']['sha256']), 64)
+        self.assertEqual(len(lock_data['strata']['tokenizer_files']), 4)
+        for titem in lock_data['strata']['tokenizer_files']:
+            self.assertEqual(len(titem['sha256']), 64)
+
+        packs = lock_data['strata']['packs']
+        self.assertEqual(qwen4_supervisor.select_ple_kind('strata_balanced', ram_gib=53.0, free_disk_gib=120.0, packs=packs), 'Q4')
+        self.assertEqual(qwen4_supervisor.select_ple_kind('strata_ultra', ram_gib=83.0, free_disk_gib=120.0, packs=packs), 'Q8')
+        self.assertEqual(qwen4_supervisor.select_ple_kind('strata_ultra', ram_gib=83.0, free_disk_gib=50.0, packs=packs), 'Q4')
 
         # L4 (21.8 GB free) + UD-Q4_K_XL trunk (~24.0 GB) triggers --moe-cache-mib
         tight_attempts = qwen4_supervisor.plan_gguf_attempts(131072, cur_free_gb=21.8, trunk_gb=24.0, has_mtp=True)
@@ -603,26 +619,48 @@ class Qwen4Tests(unittest.TestCase):
         self.assertEqual(fallback_cmd[fallback_cmd.index('--spec-type') + 1], 'ngram-mod')
 
     def test_qwen4_strata_config_and_gateway_title(self):
-        cfg = qwen4_supervisor.build_strata_config(
+        packs = json.loads((ROOT_DIR / 'templates' / 'qwen4-lock.json').read_text(encoding='utf-8'))['strata']['packs']
+        cfg_compact = qwen4_supervisor.build_strata_config(
+            'strata_compact',
             1048576,
-            '/content/strata_runtime/build-q4lite-sm80/strata',
+            '/content/strata_runtime/engine_q4_lite/strata-q4-lite',
             '/content/models/qwen4-35b-a3b-strata',
-            '/content/models/qwen4-35b-a3b/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf',
-            mmproj_path='/content/models/qwen4-35b-a3b/mmproj-BF16.gguf',
-            vision_exe='/content/strata_runtime/build-vision/bin/strata-vision',
-            free_vram_gb=39.0,
-            lib_dirs=['/content/strata_runtime/control'],
+            '/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-PLE-Q4.gguf',
+            mtp_path='/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-MTP.strata',
+            lib_dirs=['/content/strata_runtime/engine_q4_lite'],
+            packs=packs,
         )
-        self.assertEqual(cfg['arch'], 'qwen4exp')
-        self.assertEqual(cfg['model_name'], 'qwen4-35b-a3b-strata')
-        self.assertIn('--native-dense-gguf', cfg['args'])
-        self.assertIn('--ple-gguf', cfg['args'])
-        self.assertIn('--mtp', cfg['args'])
-        self.assertIn('--spec', cfg['args'])
-        self.assertIn('--kv-resident', cfg['args'])
-        self.assertEqual(cfg['args'][cfg['args'].index('--kv-resident') + 1], '20480')
-        self.assertEqual(cfg['vision']['gpu'], False)
-        self.assertEqual(cfg['env']['STRATA_PIPED_CONCURRENT'], '1')
+        self.assertEqual(cfg_compact['arch'], 'qwen4exp_q4_lite')
+        self.assertEqual(cfg_compact['model_name'], 'qwen4-35b-a3b-compact')
+        self.assertEqual(cfg_compact['max_context'], 524288)
+        self.assertEqual(cfg_compact['args'][cfg_compact['args'].index('--max-ctx') + 1], '524288')
+        self.assertIn('Qwen4-35B-A3B-Compact.strata', cfg_compact['args'][cfg_compact['args'].index('--model') + 1])
+        self.assertEqual(cfg_compact['args'][cfg_compact['args'].index('--kv') + 1], 'int8')
+        self.assertIn('--ple-gguf', cfg_compact['args'])
+        self.assertEqual(cfg_compact['qwen4_mtp_mode'], 'auto')
+        self.assertTrue(cfg_compact['qwen4_mtp'].endswith('Qwen4-35B-A3B-MTP.strata'))
+
+        cfg_ultra = qwen4_supervisor.build_strata_config(
+            'strata_ultra',
+            262144,
+            '/content/strata_runtime/engine_q4_lite/strata-q4-lite',
+            '/content/models/qwen4-35b-a3b-strata',
+            '/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-PLE-Q8_0.gguf',
+            mtp_path='/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-MTP.strata',
+            packs=packs,
+        )
+        self.assertEqual(cfg_ultra['model_name'], 'qwen4-35b-a3b-ultra')
+        self.assertIn('Qwen4-35B-A3B-PLE-Q8_0.gguf', cfg_ultra['args'][cfg_ultra['args'].index('--ple-gguf') + 1])
+
+        cfg_legacy = qwen4_supervisor.build_strata_config(
+            'strata',
+            131072,
+            '/content/strata_runtime/engine_q4_lite/strata-q4-lite',
+            '/content/models/qwen4-35b-a3b-strata',
+            '/content/models/qwen4-35b-a3b-strata/Qwen4-35B-A3B-PLE-Q4.gguf',
+            packs=packs,
+        )
+        self.assertEqual(cfg_legacy['model_name'], 'qwen4-35b-a3b-balanced')
         self.assertEqual(llm_gateway._service_title({'service_type': 'qwen4'}), 'Qwen4-35B-A3B')
 
         src = (ROOT_DIR / 'templates' / 'qwen4_supervisor.py').read_text(encoding='utf-8')

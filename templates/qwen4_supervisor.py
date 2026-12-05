@@ -1,4 +1,4 @@
-"""ColabStudio-owned supervisor for Qwen4-35B-A3B (Unsloth GGUF+Engram/MTP & Strata PR #7774 q4_lite)."""
+"""ColabStudio-owned supervisor for Qwen4-35B-A3B (Strata v0.2.26 strata-q4-lite + Unsloth GGUF+Engram/MTP)."""
 import fcntl
 import hashlib
 import json
@@ -36,7 +36,8 @@ TUNNEL_LOG_POS = 0
 MODELS_ROOT = pathlib.Path('/content/models')
 STRATA_RUNTIME_ROOT = pathlib.Path('/content/strata_runtime')
 GGUF_VARIANTS = {'gguf_iq4xs', 'gguf_q4xl', 'gguf_q3xl'}
-ALL_VARIANTS = GGUF_VARIANTS | {'strata'}
+STRATA_VARIANTS = {'strata_compact', 'strata_balanced', 'strata_ultra'}
+ALL_VARIANTS = GGUF_VARIANTS | STRATA_VARIANTS
 
 
 def update(**kw):
@@ -407,28 +408,44 @@ def ensure_python_hf_deps():
         run([sys.executable, '-m', 'pip', 'install', '-q', '-U', 'huggingface_hub', 'hf-xet', 'tqdm'])
 
 
-def detect_gpu_sm():
+def detect_cuda_major():
+    try:
+        out = subprocess.check_output(['nvidia-smi'], text=True, stderr=subprocess.STDOUT, timeout=8)
+        m = re.search(r'CUDA Version:\s*(\d+)\.', out)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
     try:
         import torch
-        if torch.cuda.is_available():
-            major, minor = torch.cuda.get_device_capability(0)
-            return major * 10 + minor
+        ver = str(getattr(torch.version, 'cuda', '') or '')
+        if ver:
+            return int(ver.split('.', 1)[0])
     except Exception:
         pass
+    return 12
+
+
+def detect_system_ram_gib():
     try:
-        out = subprocess.check_output(
-            ['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
-            text=True,
-            stderr=subprocess.STDOUT,
-            timeout=8,
-        ).strip()
-        first = out.splitlines()[0].strip()
-        if '.' in first:
-            a, b = first.split('.', 1)
-            return int(a) * 10 + int(b)
+        for line in pathlib.Path('/proc/meminfo').read_text(encoding='utf-8').splitlines():
+            if line.startswith('MemTotal:'):
+                parts = line.split()
+                if len(parts) >= 2:
+                    return int(parts[1]) / (1024 * 1024)
     except Exception:
         pass
-    return 80
+    return 16.0
+
+
+def select_ple_kind(variant, ram_gib, free_vram_gb=22.0, free_disk_gib=80.0, packs=None):
+    variant = _normalize_variant(variant)
+    pack_map = packs or (LOCK.get('strata') or {}).get('packs') or {}
+    min_disk = int((pack_map.get(variant) or {}).get('min_disk_gib', 42))
+    # PLE-Q8_0 is 21.76 GB (~10.2 GB larger than PLE-Q4) and improves precision without using VRAM.
+    if float(ram_gib or 0.0) >= 60.0 and float(free_disk_gib or 0.0) >= (min_disk + 12):
+        return 'Q8'
+    return 'Q4'
 
 
 def _find_first_file(root_dir, target_names):
@@ -453,71 +470,57 @@ def _collect_lib_dirs(*dirs):
 
 
 def build_strata_config(
+    variant,
     ctx_len,
     exe_path,
     model_dir,
-    shard2_path,
-    mmproj_path=None,
-    vision_exe=None,
-    free_vram_gb=22.0,
+    ple_path,
+    mtp_path=None,
     lib_dirs=None,
+    packs=None,
 ):
-    ctx = int(ctx_len or 131072)
-    free_gb = float(free_vram_gb or 22.0)
+    variant = _normalize_variant(variant)
+    if variant not in STRATA_VARIANTS:
+        variant = 'strata_balanced'
+    ctx = min(int(ctx_len or 131072), 524288)
+    scfg = LOCK.get('strata') or {}
+    pack_map = packs or scfg.get('packs') or {
+        'strata_compact': {'file': 'Qwen4-35B-A3B-Compact.strata', 'model_id': 'qwen4-35b-a3b-compact'},
+        'strata_balanced': {'file': 'Qwen4-35B-A3B-Balanced.strata', 'model_id': 'qwen4-35b-a3b-balanced'},
+        'strata_ultra': {'file': 'Qwen4-35B-A3B-Ultra.strata', 'model_id': 'qwen4-35b-a3b-ultra'},
+    }
+    pinfo = pack_map[variant]
     mdir = pathlib.Path(model_dir)
-    pack_dir = mdir / 'pack-trunk40'
-    trunk40 = mdir / 'qwen4-35b-a3b-trunk40.gguf'
-    profile = mdir / 'expert-profile.bin'
-    mtp_rt = mdir / 'mtp' / 'rt'
+    pack_path = mdir / pinfo['file']
+    model_id = pinfo.get('model_id') or f'qwen4-35b-a3b-{variant.removeprefix("strata_")}'
 
-    kv_fmt = 'int8' if (ctx >= 131072 or free_gb < 35.0) else 'fp16'
     args = [
-        '--pack', str(pack_dir),
-        '--native', str(trunk40),
-        '--native-dense-gguf', str(trunk40),
-        '--ple-gguf', str(shard2_path),
-        '--expert-profile', str(profile),
-        '--expert-cache', 'auto',
-        '--prefill', '4096',
-        '--max-context', str(ctx),
-        '--kv', kv_fmt,
-        '--mtp', str(mtp_rt),
-        '--spec', '4',
-        '--vram-reserve-mib', '512',
+        '--model', str(pack_path),
+        '--ple-gguf', str(ple_path),
+        '--max-ctx', str(ctx),
+        '--kv', 'int8',
     ]
-    if ctx >= 262144:
-        args.extend(['--kv-resident', '20480'])
 
     cfg = {
-        'arch': 'qwen4exp',
+        'arch': 'qwen4exp_q4_lite',
+        'backend': 'cuda',
         'exe': str(exe_path),
         'cwd': str(mdir),
-        'tokenizer': str(pack_dir / 'tokenizer'),
-        'model_name': 'qwen4-35b-a3b-strata',
+        'tokenizer': str(mdir / 'tokenizer'),
+        'model_name': model_id,
         'host': '127.0.0.1',
         'port': 8090,
         'max_context': ctx,
-        'gpu': [0],
         'api_key': 'none',
         'lib_dirs': list(lib_dirs or []),
         'args': args,
         'env': {
             'CUDA_DEVICE_ORDER': 'PCI_BUS_ID',
-            'STRATA_NO_ARENA_THP': '1',
-            'STRATA_MTP_STAGE0': '1',
-            'STRATA_PIPED_CONCURRENT': '1',
         },
     }
-    if vision_exe and mmproj_path:
-        threads = max(2, min(os.cpu_count() or 8, 12))
-        cfg['vision'] = {
-            'exe': str(vision_exe),
-            'mmproj': str(mmproj_path),
-            'model': str(trunk40),
-            'gpu': False,
-            'max_tokens': 300,
-            'threads': threads,
-        }
+    if mtp_path:
+        cfg['qwen4_mtp'] = str(mtp_path)
+        cfg['qwen4_mtp_mode'] = 'auto'
     return cfg
 
 
@@ -539,96 +542,51 @@ def _download_and_extract_tar(url, expected_sha256, dest_dir):
     return True
 
 
-def _ensure_build_tools():
-    if shutil.which('cmake') and shutil.which('ninja') and shutil.which('g++'):
-        return
-    update(message='Installing cmake and ninja-build for Strata q4_lite')
-    run(['apt-get', 'update', '-qq'])
-    run(['apt-get', 'install', '-y', '-qq', 'cmake', 'ninja-build', 'build-essential'])
-
-
 def ensure_strata_q4lite_binaries():
     base_dir = STRATA_RUNTIME_ROOT if os.path.exists('/content') else (ROOT / 'strata_runtime')
     ctrl_dir = base_dir / 'control'
-    src_wrap = base_dir / 'q4lite_src'
+    eng_dir = base_dir / 'engine_q4_lite'
     scfg = LOCK['strata']
 
     changed = _download_and_extract_tar(scfg['control']['url'], scfg['control']['sha256'], ctrl_dir)
-    if _download_and_extract_tar(scfg['pr_source_url'], None, src_wrap):
-        changed = True
 
-    src_dir = None
-    for cand in src_wrap.iterdir():
-        if cand.is_dir() and (cand / 'engine' / 'CMakeLists.txt').is_file():
-            src_dir = cand
-            break
-    if not src_dir:
-        raise RuntimeError('Strata PR #7774 source tree missing engine/CMakeLists.txt')
-
-    sm = detect_gpu_sm()
-    pr_commit = str(scfg.get('pr_commit') or 'pr7774')
-    build_dir = base_dir / f'build-q4lite-sm{sm}'
-    build_marker = build_dir / '.built.json'
-    want_marker = {'commit': pr_commit, 'sm': sm, 'geometry': 'q4_lite'}
-
-    engine_exe = _find_first_file(build_dir, 'strata') if build_dir.is_dir() else None
-    already_built = False
-    if engine_exe and os.access(engine_exe, os.X_OK) and build_marker.is_file():
+    cuda_major = detect_cuda_major()
+    candidates = [scfg['engine_cuda13'], scfg['engine_cuda12']] if cuda_major >= 13 else [scfg['engine_cuda12']]
+    engine_exe = None
+    last_err = None
+    for spec in candidates:
         try:
-            already_built = json.loads(build_marker.read_text(encoding='utf-8')) == want_marker
-        except Exception:
-            already_built = False
+            if _download_and_extract_tar(spec['url'], spec['sha256'], eng_dir):
+                changed = True
+            cand = _find_first_file(eng_dir, 'strata-q4-lite')
+            if not cand:
+                raise RuntimeError('strata-q4-lite binary missing in archive')
+            cand.chmod(0o755)
+            lib_dirs = _collect_lib_dirs(eng_dir, '/usr/lib64-nvidia', '/usr/local/nvidia/lib64', '/usr/local/cuda/lib64')
+            test_env = os.environ.copy()
+            if lib_dirs:
+                prev_ld = test_env.get('LD_LIBRARY_PATH', '')
+                test_env['LD_LIBRARY_PATH'] = ':'.join(lib_dirs + ([prev_ld] if prev_ld else []))
+            res = subprocess.run([str(cand), '--version'], env=test_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+            if res.returncode != 0:
+                raise RuntimeError(f'strata-q4-lite selfcheck failed: {res.stdout[:200]}')
+            engine_exe = cand
+            break
+        except Exception as exc:
+            last_err = exc
+            shutil.rmtree(eng_dir, ignore_errors=True)
+    if not engine_exe:
+        raise RuntimeError(f'Unable to initialize strata-q4-lite: {last_err}')
 
-    if not already_built:
-        _ensure_build_tools()
-        update(message=f'Building Strata v0.2.25 + PR #7774 (q4_lite, sm_{sm})')
-        cmake_cmd = [
-            'cmake', '-S', str(src_dir / 'engine'), '-B', str(build_dir), '-G', 'Ninja',
-            '-DCMAKE_BUILD_TYPE=Release',
-            '-DSTRATA_ENABLE_CUDA=ON',
-            '-DSTRATA_NATIVE_EXPERTS=ON',
-            '-DSTRATA_BUILD_TESTS=OFF',
-            '-DSTRATA_GEOMETRY=q4_lite',
-            f'-DCMAKE_CUDA_ARCHITECTURES={sm}',
-        ]
-        if sm < 75:
-            cmake_cmd.append('-DSTRATA_EXPERIMENTAL_SM60=ON')
-        run(cmake_cmd)
-        jobs = str(max(2, min(os.cpu_count() or 4, 8)))
-        run(['cmake', '--build', str(build_dir), '--target', 'strata', '-j', jobs])
-        engine_exe = _find_first_file(build_dir, 'strata')
-        if not engine_exe:
-            raise RuntimeError('Built strata binary missing in build directory')
-        engine_exe.chmod(0o755)
-        atomic(build_marker, want_marker)
-        changed = True
-
-    vision_build = base_dir / 'build-vision'
-    vision_exe = _find_first_file(vision_build, 'strata-vision') if vision_build.is_dir() else None
-    vision_marker = vision_build / '.built.commit'
-    if not (vision_exe and os.access(vision_exe, os.X_OK) and vision_marker.is_file() and vision_marker.read_text(encoding='utf-8').strip() == pr_commit):
-        vision_cm = src_dir / 'terminal' / 'tools' / 'vision' / 'CMakeLists.txt'
-        if vision_cm.is_file():
-            try:
-                _ensure_build_tools()
-                update(message='Building Strata CPU Vision reader (strata-vision)')
-                run([
-                    'cmake', '-S', str(vision_cm.parent), '-B', str(vision_build), '-G', 'Ninja',
-                    '-DCMAKE_BUILD_TYPE=Release', '-DSTRATA_PORTABLE=OFF',
-                ])
-                jobs = str(max(2, min(os.cpu_count() or 4, 8)))
-                run(['cmake', '--build', str(vision_build), '--target', 'strata-vision', '-j', jobs])
-                vision_exe = _find_first_file(vision_build, 'strata-vision')
-                if vision_exe:
-                    vision_exe.chmod(0o755)
-                    vision_marker.write_text(pr_commit, encoding='utf-8')
-            except Exception as exc:
-                print('strata-vision build skipped:', type(exc).__name__, exc, flush=True)
-                vision_exe = None
-
-    server_py = src_dir / 'terminal' / 'serve' / 'server.py'
-    if not server_py.is_file():
-        raise RuntimeError('Strata PR #7774 terminal/serve/server.py missing')
+    server_py = None
+    for r, _, files in os.walk(ctrl_dir):
+        if 'server.py' in files and pathlib.Path(r).name == 'serve':
+            server_py = pathlib.Path(r) / 'server.py'
+            break
+    if not server_py:
+        server_py = _find_first_file(ctrl_dir, 'server.py')
+    if not server_py:
+        raise RuntimeError('Strata serve/server.py missing in control archive')
 
     strata_py = None
     for r, _, files in os.walk(ctrl_dir):
@@ -643,70 +601,54 @@ def ensure_strata_q4lite_binaries():
     if not strata_py:
         strata_py = pathlib.Path(sys.executable)
 
-    lib_dirs = _collect_lib_dirs(build_dir, ctrl_dir, '/usr/lib64-nvidia', '/usr/local/nvidia/lib64', '/usr/local/cuda/lib64')
+    lib_dirs = _collect_lib_dirs(eng_dir, ctrl_dir, '/usr/lib64-nvidia', '/usr/local/nvidia/lib64', '/usr/local/cuda/lib64')
+    term_dir = server_py.parent.parent
     env = os.environ.copy()
-    py_paths = [
-        str(src_dir / 'terminal'),
-        str(src_dir / 'engine' / 'third_party' / 'strata-gguf-py'),
-    ]
+    py_paths = [str(term_dir), str(term_dir / 'tools')]
     if env.get('PYTHONPATH'):
         py_paths.append(env['PYTHONPATH'])
     env['PYTHONPATH'] = ':'.join(py_paths)
     env['HF_XET_HIGH_PERFORMANCE'] = '1'
     env['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
-    env['STRATA_NO_ARENA_THP'] = '1'
-    env['STRATA_MTP_STAGE0'] = '1'
-    env['STRATA_PIPED_CONCURRENT'] = '1'
     if lib_dirs:
         prev_ld = env.get('LD_LIBRARY_PATH', '')
         env['LD_LIBRARY_PATH'] = ':'.join(lib_dirs + ([prev_ld] if prev_ld else []))
 
-    chk = subprocess.run([str(strata_py), '-c', 'import jinja2, yaml, regex, psutil, requests, numpy, PIL, gguf'], env=env, capture_output=True)
+    chk = subprocess.run([str(strata_py), '-c', 'import jinja2, yaml, regex, psutil, requests, numpy, PIL'], env=env, capture_output=True)
     if chk.returncode != 0:
-        run([str(strata_py), '-m', 'pip', 'install', '-q', 'jinja2', 'pyyaml', 'regex', 'psutil', 'requests', 'numpy', 'pillow', 'gguf'], env=env)
+        run([str(strata_py), '-m', 'pip', 'install', '-q', 'jinja2', 'pyyaml', 'regex', 'psutil', 'requests', 'numpy', 'pillow'], env=env)
 
-    return src_dir, engine_exe, vision_exe, strata_py, server_py, lib_dirs, env, changed
+    return engine_exe, strata_py, server_py, lib_dirs, env, changed
 
 
-def prepare_strata_artifacts(src_dir, strata_py, model_dir, shard1_path, mtp_gguf_path, env):
-    tools_dir = pathlib.Path(src_dir) / 'terminal' / 'tools'
+def ensure_strata_tokenizer(strata_py, model_dir, raw_tok_dir, env):
     mdir = pathlib.Path(model_dir)
-    trunk40 = mdir / 'qwen4-35b-a3b-trunk40.gguf'
-    split_ok = mdir / '.split.ok'
-    changed = False
-
-    if not (split_ok.is_file() and trunk40.is_file()):
-        PROGRESS.set(phase='converting')
-        update(message='Splitting Qwen4-35B-A3B 40-layer trunk GGUF for Strata')
-        run([str(strata_py), str(tools_dir / 'qwen4_split_gguf.py'), '--gguf', str(shard1_path), '--out', str(trunk40)], cwd=mdir, env=env)
-        split_ok.write_text('ok', encoding='utf-8')
-        changed = True
-
-    pack_dir = mdir / 'pack-trunk40'
-    pack_ok = pack_dir / '.pack.ok'
-    if not (pack_ok.is_file() and (pack_dir / 'experts.bin').is_file() and (pack_dir / 'tokenizer' / 'vocab.json').is_file()):
-        PROGRESS.set(phase='converting')
-        update(message='Packing Qwen4-35B-A3B experts into Strata q4_lite pack')
-        run([str(strata_py), str(tools_dir / 'iq_pack.py'), '--gguf', str(trunk40), '--out', str(pack_dir), '--compat-bf16'], cwd=mdir, env=env)
-        pack_ok.write_text('ok', encoding='utf-8')
-        changed = True
-
-    profile = mdir / 'expert-profile.bin'
-    if not profile.is_file():
-        run([
-            str(strata_py), str(tools_dir / 'make_profile.py'),
-            '--no-base', '--n-layer', '40', '--n-expert', '256',
-            '--out', str(profile),
-        ], cwd=mdir, env=env)
-        changed = True
-
-    mtp_rt = mdir / 'mtp' / 'rt'
-    if not ((mtp_rt / 'dense.txt').is_file() and (mtp_rt / 'experts.txt').is_file()):
-        update(message='Converting Qwen4-35B-A3B Q8_0 MTP sidecar for Strata')
-        run([str(strata_py), str(tools_dir / 'mtp_qwen4_rt.py'), '--gguf', str(mtp_gguf_path), '--out', str(mtp_rt)], cwd=mdir, env=env)
-        changed = True
-
-    return changed
+    raw_dir = pathlib.Path(raw_tok_dir)
+    tok_dir = mdir / 'tokenizer'
+    marker = tok_dir / '.tokenizer.ok'
+    src_tok = raw_dir / 'tokenizer.json'
+    sig = digest(src_tok) if src_tok.is_file() else ''
+    if (
+        marker.is_file()
+        and sig
+        and marker.read_text(encoding='utf-8').strip() == sig
+        and (tok_dir / 'vocab.json').is_file()
+        and (tok_dir / 'merges.txt').is_file()
+        and (tok_dir / 'chat_template.jinja').is_file()
+    ):
+        return False
+    PROGRESS.set(phase='converting')
+    update(message='Converting Qwen4-35B-A3B Hugging Face tokenizer for Strata')
+    code = (
+        'import sys, pathlib, strata_tokenizer as st; '
+        'st.extract_hf(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pre="qwen35")'
+    )
+    run([str(strata_py), '-c', code, str(raw_dir), str(mdir)], cwd=mdir, env=env)
+    if not (tok_dir / 'vocab.json').is_file():
+        raise RuntimeError('Strata tokenizer conversion did not produce vocab.json')
+    if sig:
+        marker.write_text(sig, encoding='utf-8')
+    return True
 
 
 def _download_model_files(repo, revision, download_items, model_dir, title):
@@ -759,35 +701,13 @@ def _download_model_files(repo, revision, download_items, model_dir, title):
     PROGRESS.value.update(reporter.value)
 
 
-def deploy_strata(ctx_len, installed_meta, already_installed):
+def deploy_strata(variant, ctx_len, installed_meta, already_installed):
     scfg = LOCK['strata']
+    pinfo = scfg['packs'][variant]
     PROGRESS.set(phase='engine_setup')
-    update(message='Setting up Strata v0.2.25 + PR #7774 (q4_lite)')
+    update(message=f'Setting up Strata v0.2.26 strata-q4-lite ({pinfo["build"]})')
     ensure_python_hf_deps()
-    src_dir, engine_exe, vision_exe, strata_py, server_py, lib_dirs, env, strata_changed = ensure_strata_q4lite_binaries()
-
-    model_root = MODELS_ROOT / 'qwen4-35b-a3b'
-    model_root.mkdir(parents=True, exist_ok=True)
-    items = [
-        {
-            'role': f.get('role', ''),
-            'filename': f['file'],
-            'dest': model_root / f['file'],
-            'size': f['size'],
-            'sha256': f['sha256'],
-        }
-        for f in scfg['files']
-    ]
-    _download_model_files(scfg['repo'], scfg['revision'], items, model_root, 'Downloading Qwen4-35B-A3B Strata weights (UD-Q4_K_M + MTP + Vision)')
-
-    shard1_path = next(i['dest'] for i in items if i['role'] == 'shard1')
-    shard2_path = next(i['dest'] for i in items if i['role'] == 'shard2')
-    mtp_path = next(i['dest'] for i in items if i['role'] == 'mtp')
-    mmproj_path = next((i['dest'] for i in items if i['role'] == 'mmproj'), None)
-
-    work_dir = MODELS_ROOT / 'qwen4-35b-a3b-strata'
-    work_dir.mkdir(parents=True, exist_ok=True)
-    prep_changed = prepare_strata_artifacts(src_dir, strata_py, work_dir, shard1_path, mtp_path, env)
+    engine_exe, strata_py, server_py, lib_dirs, env, strata_changed = ensure_strata_q4lite_binaries()
 
     free_gb = 22.0
     try:
@@ -797,17 +717,72 @@ def deploy_strata(ctx_len, installed_meta, already_installed):
         ).strip())
     except Exception:
         pass
+    ram_gib = detect_system_ram_gib()
+    disk_path = '/content' if os.path.exists('/content') else str(ROOT)
+    free_disk_gib = shutil.disk_usage(disk_path).free / (2 ** 30)
+    ple_kind = select_ple_kind(variant, ram_gib, free_gb, free_disk_gib, packs=scfg['packs'])
+    ple_info = scfg['ple'][ple_kind]
+    mtp_info = scfg['mtp']
+
+    model_dir = MODELS_ROOT / 'qwen4-35b-a3b-strata'
+    raw_tok_dir = model_dir / 'tokenizer_raw'
+    model_dir.mkdir(parents=True, exist_ok=True)
+    raw_tok_dir.mkdir(parents=True, exist_ok=True)
+
+    items = [
+        {
+            'role': 'model',
+            'filename': pinfo['file'],
+            'dest': model_dir / pinfo['file'],
+            'size': pinfo['size'],
+            'sha256': pinfo['sha256'],
+        },
+        {
+            'role': 'ple',
+            'filename': ple_info['file'],
+            'dest': model_dir / ple_info['file'],
+            'size': ple_info['size'],
+            'sha256': ple_info['sha256'],
+        },
+        {
+            'role': 'mtp',
+            'filename': mtp_info['file'],
+            'dest': model_dir / mtp_info['file'],
+            'size': mtp_info['size'],
+            'sha256': mtp_info['sha256'],
+        },
+    ]
+    for tf in scfg['tokenizer_files']:
+        items.append({
+            'role': 'tokenizer',
+            'filename': tf['file'],
+            'dest': raw_tok_dir / pathlib.Path(tf['file']).name,
+            'size': tf['size'],
+            'sha256': tf['sha256'],
+        })
+
+    _download_model_files(
+        scfg['repo'],
+        scfg['revision'],
+        items,
+        model_dir,
+        f'Downloading Qwen4-35B-A3B Strata {pinfo["build"]} + PLE-{ple_kind} + MTP',
+    )
+
+    ple_path = next(i['dest'] for i in items if i['role'] == 'ple')
+    mtp_path = next(i['dest'] for i in items if i['role'] == 'mtp')
+    tok_changed = ensure_strata_tokenizer(strata_py, model_dir, raw_tok_dir, env)
 
     tunnel_changed = ensure_cloudflared()
     strata_cfg = build_strata_config(
+        variant,
         ctx_len,
         engine_exe,
-        work_dir,
-        shard2_path,
-        mmproj_path=mmproj_path,
-        vision_exe=vision_exe,
-        free_vram_gb=free_gb,
+        model_dir,
+        ple_path,
+        mtp_path=mtp_path,
         lib_dirs=lib_dirs,
+        packs=scfg['packs'],
     )
     cfg_path = ROOT / 'strata-qwen4.json'
     cfg_changed = True
@@ -828,10 +803,10 @@ def deploy_strata(ctx_len, installed_meta, already_installed):
     ]
     engine_changed = (
         strata_changed
-        or prep_changed
+        or tok_changed
         or cfg_changed
         or installed_meta.get('version') != LOCK.get('version')
-        or installed_meta.get('variant') != 'strata'
+        or installed_meta.get('variant') != variant
         or installed_meta.get('context_length') != ctx_len
     )
     if already_installed and engine_changed:
@@ -839,17 +814,17 @@ def deploy_strata(ctx_len, installed_meta, already_installed):
 
     atomic(ROOT / 'engine_cmd.json', {
         'cmd': cmd,
-        'variant': 'strata',
+        'variant': variant,
         'context_length': ctx_len,
-        'cwd': str(work_dir),
+        'cwd': str(model_dir),
         'ld_library_path': env.get('LD_LIBRARY_PATH', ''),
         'pythonpath': env.get('PYTHONPATH', ''),
     })
     PROGRESS.set(phase='starting_engine')
-    update(stage='starting', message='Starting Strata Qwen4-35B-A3B (q4_lite + MTP)')
+    update(stage='starting', message=f'Starting Strata Qwen4-35B-A3B ({pinfo["build"]} + MTP)')
     existing = PROCS.get('engine')
     if not (existing and existing.poll() is None):
-        spawn('engine', cmd, cwd=work_dir, env=env)
+        spawn('engine', cmd, cwd=model_dir, env=env)
     wait_http('http://127.0.0.1:8090/v1/models', timeout_s=360, proc_name='engine')
     return env, tunnel_changed
 
@@ -1173,7 +1148,13 @@ def deploy_gguf(variant, ctx_len, installed_meta, already_installed):
 
 
 def _normalize_variant(raw):
-    v = str(raw or 'gguf_iq4xs').strip().lower()
+    v = str(raw or 'strata_balanced').strip().lower()
+    if v in {'strata', 'balanced', 'strata-balanced'}:
+        return 'strata_balanced'
+    if v in {'compact', 'strata-compact'}:
+        return 'strata_compact'
+    if v in {'ultra', 'strata-ultra'}:
+        return 'strata_ultra'
     if v in {'gguf', 'iq4_xs', 'ud-iq4_xs'}:
         return 'gguf_iq4xs'
     if v in {'q4_k_xl', 'ud-q4_k_xl'}:
@@ -1190,6 +1171,8 @@ def deploy():
         if variant not in ALL_VARIANTS:
             raise RuntimeError(f'Unsupported variant: {variant}')
         ctx_len = int(CFG.get('context_length') or 131072)
+        if variant in STRATA_VARIANTS:
+            ctx_len = min(ctx_len, 524288)
 
         PROGRESS.set(phase='preparing')
         previous = PROCS.get('installer')
@@ -1210,23 +1193,28 @@ def deploy():
         if not already_installed or installed_meta.get('variant') != variant:
             if already_installed:
                 stop_proc('engine')
-            if variant == 'strata':
-                min_vram = float(LOCK['strata'].get('min_vram_gib', 15.0))
-                min_disk = int(LOCK['strata'].get('min_disk_gib', 68))
+            if variant in STRATA_VARIANTS:
+                pinfo = LOCK['strata']['packs'][variant]
+                min_vram = float(pinfo.get('min_vram_gib', 6.0))
+                min_disk = int(pinfo.get('min_disk_gib', 42))
+                min_cc = (7, 5)
+                cc_msg = 'Unsupported GPU (requires T4/L4/A100/H100/G4)'
             else:
                 vcfg = LOCK['gguf']['variants'][variant]
                 min_vram = 14.0
                 min_disk = int(vcfg.get('min_disk_gib', 40))
+                min_cc = (8, 0)
+                cc_msg = 'Unsupported GPU (requires L4/A100/H100/G4)'
             check_code = (
                 f"import torch,shutil; assert torch.cuda.is_available(),'GPU missing'; "
-                f"assert torch.cuda.get_device_capability(0)>=(8,0),'Unsupported GPU (requires L4/A100/H100/G4)'; "
+                f"assert torch.cuda.get_device_capability(0)>={min_cc!r},{cc_msg!r}; "
                 f"free_gb=torch.cuda.mem_get_info('cuda')[0]/(1024**3); assert free_gb>={min_vram},f'Insufficient VRAM ({{free_gb:.1f}} GB)'; "
                 f"assert shutil.disk_usage('/content').free>={min_disk}*2**30,'Need {min_disk} GiB free disk'"
             )
             run([sys.executable, '-c', check_code])
 
-        if variant == 'strata':
-            env, tunnel_changed = deploy_strata(ctx_len, installed_meta, already_installed)
+        if variant in STRATA_VARIANTS:
+            env, tunnel_changed = deploy_strata(variant, ctx_len, installed_meta, already_installed)
         else:
             env, tunnel_changed = deploy_gguf(variant, ctx_len, installed_meta, already_installed)
 
@@ -1333,11 +1321,8 @@ def run_supervisor_loop(poll_interval=5.0, max_iterations=None):
                         e_cwd = pathlib.Path(ecfg['cwd']) if ecfg.get('cwd') else ROOT
                         e_env = os.environ.copy()
                         e_env['HF_XET_HIGH_PERFORMANCE'] = '1'
-                        if ecfg.get('variant') == 'strata':
+                        if ecfg.get('variant') in STRATA_VARIANTS:
                             e_env['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
-                            e_env['STRATA_NO_ARENA_THP'] = '1'
-                            e_env['STRATA_MTP_STAGE0'] = '1'
-                            e_env['STRATA_PIPED_CONCURRENT'] = '1'
                         if ecfg.get('ld_library_path'):
                             prev_ld = e_env.get('LD_LIBRARY_PATH', '')
                             e_env['LD_LIBRARY_PATH'] = ecfg['ld_library_path'] + (':' + prev_ld if prev_ld else '')

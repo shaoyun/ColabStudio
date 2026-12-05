@@ -16,8 +16,8 @@ const (
 
 	glm53Version    = "05cb382670ff8cd2f8eb122aecb9b4caaa89d9f0"
 	qwen38Version   = "2d9571f8ce46e151f61c6499c99dee6079e1d610"
-	qwen4Version    = "85a51187d937d87d799be9a10fa30732ee31432c"
-	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a756625"
+	qwen4Version    = "e41f3637798568c4e0f7844bf14c217bbbe0f69e"
+	inkling2Version = "5623ceb47d7a01db827460ce1c23e7818a756626"
 	whisperVersion  = "7077686973706572303030303030303030303001"
 	upscalerVersion = "75707363616c6572303030303030303030303001"
 )
@@ -115,7 +115,7 @@ func defaultServiceOption(serviceType string) ServiceOption {
 	case ServiceTypeQwen38:
 		return ServiceOption{Accelerator: "L4", Variant: "gguf", ContextLength: 131072}
 	case ServiceTypeQwen4:
-		return ServiceOption{Accelerator: "L4", Variant: "gguf_iq4xs", ContextLength: 131072}
+		return ServiceOption{Accelerator: "L4", Variant: "strata_balanced", ContextLength: 131072}
 	case ServiceTypeInkling2:
 		return ServiceOption{Accelerator: "A100", Variant: "sq20", ContextLength: 65536}
 	case ServiceTypeWhisper:
@@ -199,25 +199,41 @@ func validateServiceConfig(serviceType, accelerator, variant string, ctxLen int)
 		return ServiceOption{Accelerator: acc, Variant: v, ContextLength: ctxLen}, nil
 
 	case ServiceTypeQwen4:
-		if acc == "T4" {
-			return ServiceOption{}, errors.New("Qwen4-35B-A3B 需至少 L4 (22.5 GB) 显存与充裕内存以容纳 Engram 表与主干权重，不支持 T4 (15 GB)；请选用 L4、A100、H100 或 G4")
-		}
 		if v == "" {
 			v = def.Variant
 		}
+		if v == "strata" {
+			v = "strata_balanced"
+		}
+		isStrataTier := false
 		switch v {
-		case "gguf_iq4xs", "gguf_q4xl", "gguf_q3xl", "strata":
-			// All 4 variants support L4, A100, H100, and G4.
+		case "strata_balanced", "strata_ultra", "strata_compact":
+			isStrataTier = true
+		case "gguf_iq4xs", "gguf_q4xl", "gguf_q3xl":
+			isStrataTier = false
 		default:
-			return ServiceOption{}, errors.New("Qwen4-35B-A3B 版本仅支持 gguf_iq4xs、gguf_q4xl、gguf_q3xl 或 strata")
+			return ServiceOption{}, errors.New("Qwen4-35B-A3B 版本仅支持 strata_compact、strata_balanced、strata_ultra、gguf_iq4xs、gguf_q4xl 或 gguf_q3xl")
+		}
+		if acc == "T4" && v != "strata_compact" {
+			return ServiceOption{}, errors.New("T4 (15 GB) 仅支持 Strata Compact 档位 (strata_compact)；其他版本请选用 L4、A100、H100 或 G4")
 		}
 		if ctxLen == 0 {
 			ctxLen = def.ContextLength
 		}
-		switch ctxLen {
-		case 65536, 131072, 262144, 524288, 1048576:
-		default:
-			return ServiceOption{}, errors.New("Qwen4-35B-A3B 上下文长度仅支持 65K、131K、262K、524K 或 1M")
+		if isStrataTier {
+			switch ctxLen {
+			case 65536, 131072, 262144, 524288:
+			case 1048576:
+				return ServiceOption{}, errors.New("Strata 0.2.26 的 .strata 档位最高支持 512K (524288) 上下文，如需 1M 请选用 Unsloth GGUF 变体")
+			default:
+				return ServiceOption{}, errors.New("Qwen4-35B-A3B (.strata) 上下文长度仅支持 65K、131K、262K 或 512K")
+			}
+		} else {
+			switch ctxLen {
+			case 65536, 131072, 262144, 524288, 1048576:
+			default:
+				return ServiceOption{}, errors.New("Qwen4-35B-A3B (Unsloth GGUF) 上下文长度仅支持 65K、131K、262K、524K 或 1M")
+			}
 		}
 		return ServiceOption{Accelerator: acc, Variant: v, ContextLength: ctxLen}, nil
 
@@ -331,14 +347,18 @@ func serviceModelName(r ServiceRecord) string {
 		return "Qwen3.8-27B-UD-Q4_K_M"
 	case ServiceTypeQwen4:
 		switch strings.ToLower(strings.TrimSpace(r.Variant)) {
+		case "strata_compact":
+			return "qwen4-35b-a3b-compact"
+		case "strata_ultra":
+			return "qwen4-35b-a3b-ultra"
+		case "gguf_iq4xs":
+			return "Qwen4-35B-A3B-UD-IQ4_XS"
 		case "gguf_q4xl":
 			return "Qwen4-35B-A3B-UD-Q4_K_XL"
 		case "gguf_q3xl":
 			return "Qwen4-35B-A3B-UD-Q3_K_XL"
-		case "strata":
-			return "qwen4-35b-a3b-strata"
 		default:
-			return "Qwen4-35B-A3B-UD-IQ4_XS"
+			return "qwen4-35b-a3b-balanced"
 		}
 	case ServiceTypeInkling2:
 		switch strings.ToLower(strings.TrimSpace(r.Variant)) {
@@ -653,58 +673,70 @@ func serviceCatalogList() []ServiceSpec {
 			ID:            ServiceTypeQwen4,
 			Name:          "Qwen4-35B-A3B",
 			ShortTag:      "Q4",
-			Subtitle:      "Unsloth Dynamic v3.1 GGUF+MTP · Strata 0.2.25 q4_lite · 1M 上下文",
+			Subtitle:      "Strata 0.2.26 (q4_lite 三档 + MTP) · Unsloth GGUF 1M/视觉",
 			RequiresDrive: false,
-			Accelerators:  []string{"L4", "A100", "H100", "G4"},
+			Accelerators:  []string{"T4", "L4", "A100", "H100", "G4"},
 			DefaultGPU:    "L4",
 			Variants: []ServiceVariantSpec{
-				{ID: "gguf_iq4xs", Label: "Unsloth UD-IQ4_XS + Engram/MTP (20.5 GB 主干 · L4 推荐)", Description: "llama.cpp CUDA12 + SSD/RAM Engram 卸载 + 内嵌 MTP + 视觉", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4"},
-				{ID: "gguf_q4xl", Label: "Unsloth UD-Q4_K_XL + Engram/MTP (24.7 GB 主干 · A100+ 满血)", Description: "Unsloth 旗舰 4-bit（95.0% 综合精度），L4 自动启用 --moe-cache-mib", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100"},
-				{ID: "gguf_q3xl", Label: "Unsloth UD-Q3_K_XL + Engram/MTP (19.4 GB 主干 · 省显存长上下文)", Description: "3-bit 动态量化，L4 下可留出更多显存给 262K~524K 上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4"},
-				{ID: "strata", Label: "Strata 0.2.25 + PR #7774 (q4_lite + Q8 MTP · 1M 上下文)", Description: "基于 Strata v0.2.25 与 PR #7774 编译 q4_lite 引擎，支持 UD-Q4_K_M + Q8 MTP + CPU Vision", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100"},
+				{ID: "strata_balanced", Label: "Strata 0.2.26 Balanced + MTP (22.6 GB · 96.8% 甜点推荐 · 512K)", Description: "官方 strata-q4-lite + PLE + MTP 无损提速（近无损甜点档，最高 512K，CUDA 暂不含识图）", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
+				{ID: "strata_ultra", Label: "Strata 0.2.26 Ultra + MTP (28.1 GB · 97.6% 近无损 · 512K)", Description: "官方最高精度 .strata 档位，A100 40GB 全常驻并自动搭配 PLE-Q8_0", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 262144},
+				{ID: "strata_compact", Label: "Strata 0.2.26 Compact + MTP (11.5 GB · 89.3% · T4 15GB 可启)", Description: "极致省显存/体积，15GB T4 即可完整加载（6GB 显卡起用），追求极致精度可选 Balanced/Ultra", Accelerators: []string{"T4", "L4", "A100", "H100", "G4"}, DefaultGPU: "T4", ContextValues: []int{65536, 131072, 262144, 524288}, DefaultCtx: 131072},
+				{ID: "gguf_iq4xs", Label: "Unsloth UD-IQ4_XS + Engram/MTP + 视觉 (20.5 GB · 1M 上下文)", Description: "llama.cpp CUDA12 + SSD/RAM Engram 卸载 + 内嵌 MTP + 视觉 + 1M 上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 131072},
+				{ID: "gguf_q4xl", Label: "Unsloth UD-Q4_K_XL + Engram/MTP + 视觉 (24.7 GB · 1M 上下文)", Description: "Unsloth 旗舰 4-bit + 视觉 + 1M 上下文，L4 自动启用 --moe-cache-mib", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "A100", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 262144},
+				{ID: "gguf_q3xl", Label: "Unsloth UD-Q3_K_XL + Engram/MTP + 视觉 (19.4 GB · 1M 上下文)", Description: "3-bit 动态量化 + 视觉 + 1M 上下文，L4 下可留出更多显存给超长上下文", Accelerators: []string{"L4", "A100", "H100", "G4"}, DefaultGPU: "L4", ContextValues: []int{65536, 131072, 262144, 524288, 1048576}, DefaultCtx: 131072},
 			},
 			ContextValues: []int{65536, 131072, 262144, 524288, 1048576},
 			DefaultCtx:    131072,
 			GPUMatrix: []ServiceGPUAdvice{
 				{
+					GPU:                "T4",
+					Fit:                "supported",
+					Badge:              "轻量保底 · Compact",
+					RecommendedVariant: "strata_compact",
+					RecommendedContext: 131072,
+					Speed:              "11.49 GB Compact + MTP (0.38 GB) 可装入 15 GB 显存，11.52 GB PLE-Q4 零显存驻留/按需读取",
+					ContextSweetSpot:   "65K ~ 131K（仅支持 strata_compact；追求高精度建议 L4+ 跑 Balanced/Ultra）",
+					Summary:            "约 1.24 CU/h 即可启动 Qwen4-35B-A3B，仅支持 strata_compact。",
+				},
+				{
 					GPU:                "L4",
 					Fit:                "recommended",
-					Badge:              "性价比推荐 · UD-IQ4_XS",
-					RecommendedVariant: "gguf_iq4xs",
+					Badge:              "性价比推荐 · Balanced",
+					RecommendedVariant: "strata_balanced",
 					RecommendedContext: 131072,
-					Speed:              "Engram 表 (11.5 GB) 卸载至 CPU mmap，全层常驻 + 内嵌 MTP (depth=2) 提速 ~1.3x",
-					ContextSweetSpot:   "65K ~ 262K（仅 10 层 2-head 稀疏注意力，KV 极其省显存；UD-Q4_K_XL 自动启用 --moe-cache-mib）",
-					Summary:            "22.5 GB 显存配 Unsloth UD-IQ4_XS + mmproj + MTP 仅约 21.4 GB，CU 消耗低、响应快。",
+					Speed:              "Strata Balanced (96.8% 一致率) + MTP 无损提速；超出显存部分自动由内存/硬盘按需加载",
+					ContextSweetSpot:   "65K ~ 262K（最高 512K）；若需 1M 上下文或识图请选 Unsloth UD-IQ4_XS",
+					Summary:            "22.5 GB 显存配 Strata Balanced (22.64 GB) + PLE-Q4 效果与性价比最佳，免编译秒级就绪。",
 				},
 				{
 					GPU:                "A100",
 					Fit:                "recommended",
-					Badge:              "全速推荐 · UD-Q4_K_XL / Strata",
-					RecommendedVariant: "gguf_q4xl",
+					Badge:              "全速推荐 · Ultra / PLE-Q8",
+					RecommendedVariant: "strata_ultra",
 					RecommendedContext: 262144,
-					Speed:              "Unsloth UD-Q4_K_XL + MTP 实测 A100 可达 ~216-219 tok/s；Strata q4_lite 支持 1M 长文并发",
-					ContextSweetSpot:   "131K ~ 524K（q8_0 KV 全层常驻不换出，Strata int8 KV 可轻松开到 1M）",
-					Summary:            "40 GB 显存完整容纳 UD-Q4_K_XL 主干、q8_0 KV 与 MTP；也适合首跑 Strata PR #7774（需约 3~5 分钟编译）。",
+					Speed:              "40 GB 显存全常驻 Strata Ultra (28.08 GB, 97.6%) + MTP，83 GB 内存自动升级 PLE-Q8_0 (21.76 GB)",
+					ContextSweetSpot:   "131K ~ 512K（或切 Unsloth UD-Q4_K_XL 跑 1M 上下文与视觉识图）",
+					Summary:            "高一致率与低 CU 成本的黄金组合，Ultra 全权重驻留显存且 PLE 自动升至 Q8_0 高精度表。",
 				},
 				{
 					GPU:                "H100",
 					Fit:                "supported",
-					Badge:              "极速 · 1M 原生上下文",
-					RecommendedVariant: "strata",
-					RecommendedContext: 1048576,
-					Speed:              "Strata v0.2.25 q4_lite + Q8_0 MTP / Unsloth UD-Q4_K_XL 满带宽极速首字与长文吞吐",
-					ContextSweetSpot:   "262K ~ 1M 原生上下文无压力",
-					Summary:            "80 GB 显存配合 Strata q4_lite 与 Q8_0 MTP 边车可直开 1,048,576 上下文与高并发。",
+					Badge:              "旗舰 · Ultra 512K",
+					RecommendedVariant: "strata_ultra",
+					RecommendedContext: 524288,
+					Speed:              "Strata Ultra + PLE-Q8_0 + MTP 满带宽极速首字与长文吞吐",
+					ContextSweetSpot:   "262K ~ 512K（或切 Unsloth UD-Q4_K_XL 跑 1M 上下文与视觉识图）",
+					Summary:            "80 GB 显存全常驻 Ultra 与 512K int8 KV Cache 无压力。",
 				},
 				{
 					GPU:                "G4",
 					Fit:                "supported",
-					Badge:              "96GB 极限长上下文",
-					RecommendedVariant: "strata",
+					Badge:              "96GB 满血 · 1M / Ultra",
+					RecommendedVariant: "gguf_q4xl",
 					RecommendedContext: 1048576,
-					Speed:              "Blackwell 96 GB 显存 + 176 GB RAM 全专家常驻 + 1M 原生上下文",
-					ContextSweetSpot:   "524K ~ 1M 长仓库代理（Agentic Coding）与长视频多模态任务",
-					Summary:            "显存与主机内存均极其充裕；日常代码对话 L4/A100 跑 GGUF 性价比更高。",
+					Speed:              "96 GB 显存 + 176 GB RAM 无压力运行 Unsloth 1M 原生上下文/视觉或 Strata Ultra 512K",
+					ContextSweetSpot:   "512K ~ 1M 长仓库代理与长上下文多模态任务",
+					Summary:            "显存与主机内存均极其充裕；若只需 512K 文本/代码，选用 Strata Ultra 即可；需要 1M 或识图请选 GGUF。",
 				},
 			},
 			Logs: []ServiceLogSpec{
@@ -718,7 +750,7 @@ func serviceCatalogList() []ServiceSpec {
 			ID:            ServiceTypeInkling2,
 			Name:          "Inkling-2-Mini",
 			ShortTag:      "IK2",
-			Subtitle:      "Strata 0.2.25 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理",
+			Subtitle:      "Strata 0.2.26 (SQ-20/15 + DFlash2) · GGUF + DSpark · 视觉推理",
 			RequiresDrive: false,
 			Accelerators:  []string{"L4", "A100", "H100", "G4"},
 			DefaultGPU:    "A100",
